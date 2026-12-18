@@ -57,6 +57,8 @@ static const char *parse_option(cli_args *args, const char *key, const char *val
         args->config = value;
     } else if (download && strcmp(key, "--select") == 0) {
         args->selection = value;
+    } else if (download && strcmp(key, "--on-conflict") == 0) {
+        args->conflict = value;
     } else if (media && strcmp(key, "--format") == 0) {
         if (!valid_format(value, download)) {
             return "当前命令不支持此格式。";
@@ -69,6 +71,7 @@ static const char *parse_option(cli_args *args, const char *key, const char *val
     } else if (!convert && strcmp(key, "--timeout") == 0) {
         if (!read_number(value, &args->timeout, false)) return "传输超时必须是正整数。";
     } else if (!convert && strcmp(key, "--retry") == 0) {
+        args->retry_set = true;
         if (!read_number(value, &args->retry, true)) return "重试次数必须是非负整数。";
     } else if (!convert && strcmp(key, "--concurrency") == 0) {
         if (!read_number(value, &args->concurrency, false)) return "并发数必须是正整数。";

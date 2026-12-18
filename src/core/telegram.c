@@ -1,0 +1,148 @@
+#include "http.h"
+
+#include <cJSON.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const tg_result ok = {TG_OK, NULL};
+static const tg_result malformed = {TG_API, "Telegram 返回的数据格式无效。"};
+
+static tg_result api(tg_session *s, request_kind kind, const char *value, cJSON **out)
+{
+    tg_buffer body;
+    tg_result result = tg_http(s, kind, value, &body, NULL);
+    if (result.code) return result;
+    char *text = (char *)body.data;
+    cJSON *root = NULL;
+    if (text && !memchr(text, 0, body.length) && !strstr(text, "\\u0000")) {
+        root = cJSON_ParseWithOpts(text, NULL, true);
+    }
+    free(body.data);
+    if (!root) return malformed;
+    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "ok"))) {
+        const cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "error_code");
+        result = cJSON_IsNumber(code) && code->valueint == 401
+            ? (tg_result){TG_AUTH, "Bot Token 无效。"}
+            : (tg_result){TG_API, "Telegram API 拒绝了请求。"};
+    } else {
+        *out = cJSON_DetachItemFromObjectCaseSensitive(root, "result");
+        if (!cJSON_IsObject(*out)) {
+            cJSON_Delete(*out);
+            *out = NULL;
+            result = malformed;
+        }
+    }
+    cJSON_Delete(root);
+    return result;
+}
+
+tg_result tg_check(tg_session *s, tg_check_report *report)
+{
+    *report = (tg_check_report){0};
+    tg_buffer body;
+    tg_result result = tg_http(s, PROBE, "", &body, report);
+    if (result.code) return result;
+    free(body.data);
+    if (!s->options.token || !*s->options.token) return ok;
+    report->auth_attempted = true;
+    cJSON *user = NULL;
+    result = api(s, GET_ME, "", &user);
+    if (!result.code && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(user, "is_bot"))) {
+        result = malformed;
+    }
+    report->authenticated = !result.code;
+    cJSON_Delete(user);
+    return result;
+}
+
+static bool read_sticker(const cJSON *obj, tg_sticker *item)
+{
+    const cJSON *width = cJSON_GetObjectItemCaseSensitive(obj, "width");
+    const cJSON *height = cJSON_GetObjectItemCaseSensitive(obj, "height");
+    const cJSON *animated = cJSON_GetObjectItemCaseSensitive(obj, "is_animated");
+    const cJSON *video = cJSON_GetObjectItemCaseSensitive(obj, "is_video");
+    const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, "file_id"));
+    if (!id || !*id || strlen(id) >= sizeof(item->file_id) ||
+        !cJSON_IsNumber(width) || !cJSON_IsNumber(height) ||
+        width->valueint <= 0 || height->valueint <= 0 ||
+        width->valuedouble != width->valueint || height->valuedouble != height->valueint ||
+        !cJSON_IsBool(animated) || !cJSON_IsBool(video) ||
+        (cJSON_IsTrue(animated) && cJSON_IsTrue(video))) return false;
+    strcpy(item->file_id, id);
+    item->width = width->valueint;
+    item->height = height->valueint;
+    item->media = cJSON_IsTrue(video) ? TG_VIDEO : cJSON_IsTrue(animated) ? TG_ANIMATED : TG_STATIC;
+    return true;
+}
+
+void tg_free_set(tg_set *set)
+{
+    free(set->items);
+    *set = (tg_set){0};
+}
+
+tg_result tg_get_set(tg_session *s, const tg_set_name *name, tg_set *set)
+{
+    *set = (tg_set){0};
+    cJSON *root = NULL;
+    tg_result result = api(s, GET_SET, name->name, &root);
+    if (result.code) return result;
+    const char *title = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "title"));
+    const cJSON *stickers = cJSON_GetObjectItemCaseSensitive(root, "stickers");
+    int count = cJSON_GetArraySize(stickers);
+    result = malformed;
+    if (!title || strlen(title) >= sizeof(set->title) || !cJSON_IsArray(stickers) ||
+        count <= 0 || count > 4096) goto done;
+
+    set->name = *name;
+    strcpy(set->title, title);
+    /* 终端标题不接受控制字符。 */
+    for (char *p = set->title; *p; ++p) {
+        if ((unsigned char)*p < 32 || *p == 127) *p = ' ';
+    }
+    set->items = calloc((size_t)count, sizeof(*set->items));
+    if (!set->items) {
+        result = (tg_result){TG_INTERNAL, "无法分配贴纸列表。"};
+        goto done;
+    }
+    const cJSON *item;
+    cJSON_ArrayForEach(item, stickers) {
+        if (!read_sticker(item, &set->items[set->count])) goto done;
+        ++set->count;
+    }
+    result = ok;
+done:
+    cJSON_Delete(root);
+    if (result.code) tg_free_set(set);
+    return result;
+}
+
+/* 接受逐段组成的相对文件路径，拒绝转义、查询参数、空段及目录跳转。 */
+static bool safe_remote_path(const char *path)
+{
+    if (!path || !*path || strlen(path) > 1024) return false;
+    const char *allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-";
+    while (*path) {
+        size_t n = strspn(path, allowed);
+        if (!n || *path == '.') return false;
+        path += n;
+        if (!*path) return true;
+        if (*path++ != '/') return false;
+    }
+    return false;
+}
+
+tg_result tg_fetch(tg_session *s, const char *id, tg_buffer *body)
+{
+    cJSON *file = NULL;
+    tg_result result = api(s, GET_FILE, id, &file);
+    if (result.code) return result;
+    const char *path = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(file, "file_path"));
+    if (safe_remote_path(path)) {
+        result = tg_http(s, GET_BYTES, path, body, NULL);
+    } else {
+        result = (tg_result){TG_API, "拒绝不安全的文件路径。"};
+    }
+    cJSON_Delete(file);
+    return result;
+}

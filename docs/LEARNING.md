@@ -1,6 +1,6 @@
 # 跟着一条下载命令学习 C
 
-第一阶段可以跟踪到参数校验完成。用下面这条命令观察控制流。
+第二阶段可以跟踪到原件落盘。example 是占位名，真实下载需要自己的 Bot Token 和有效包名。只读源码或运行本地测试时无需账号。
 
 ```powershell
 .\build\tgsticker.exe download https://t.me/addstickers/example --select "1,3-5"
@@ -36,7 +36,7 @@ Windows 从 [windows.c](../src/platform/windows.c) 的 `wmain()` 进入。这里
 
 [selection.c](../src/core/selection.c) 的 `read_index()` 使用 `const char **cursor`，以便把调用方手里的指针推进到分隔符。它在乘十之前检查上限，避免过大的十进制数发生回绕。
 
-当前 CLI 调用 `tg_parse_selection()` 时传入空的输出指针。此时只扫描数字和分隔符，极大的范围也不会触发巨量分配。可以在 [test_selection.c](../tests/test_selection.c) 中观察已知包长度时的行为。
+CLI 第一次调用 `tg_parse_selection()` 时传入空的输出指针。此时只扫描数字和分隔符，极大的范围也不会触发巨量分配。下载时会用实际包长度再调用一次。可以在 [test_selection.c](../tests/test_selection.c) 中观察已知包长度时的行为。
 
 | 用户编号 | 1 | 2 | 3 | 4 | 5 |
 | --- | --- | --- | --- | --- | --- |
@@ -45,17 +45,28 @@ Windows 从 [windows.c](../src/platform/windows.c) 的 `wmain()` 进入。这里
 
 重复的编号会把同一位置再次设为 true。按数组下标从小到大遍历，就能保持原始编号顺序。解析失败时，调用方必须丢弃可能只写了一部分的数组。
 
-## 5. 观察退出码和资源释放
+## 5. 沿着网络请求阅读代码
 
-回到 `run_cli()`。有效示例在此处报告联网尚未实现并返回 8。把范围改成 5-3 会提前返回 2。两条路径都会回到平台入口。此阶段没有创建网络句柄或文件，后续接入实际下载时再跟踪它们的生命周期。
+回到 `run_cli()`。把范围改成 5-3 会提前返回 2。语法正确时，`load_config()` 先调用 [config.c](../src/core/config.c) 设置默认值、读取 JSON，再用命令行选项覆盖。注意 `retry_set` 单独记录是否传过重试次数，因为 0 也有意义。
 
-## 6. 用测试和 Git 验证理解
+`execute()` 向 `tg_open()` 传入配置和回调。会话借用配置，配置的生命周期必须覆盖所有请求。跟进 [telegram.c](../src/core/telegram.c) 中的 `tg_get_set()`，它经由 `api()` 请求贴纸列表。cJSON 把响应解析成一棵树。程序复制需要保留的字段，再释放整棵树。此后访问贴纸列表不会引用已释放的 JSON 内存。
+
+[http.c](../src/core/http.c) 的 `tg_http()` 负责组装请求和控制重试。`configure()` 每次重置句柄后重新设置代理和 TLS。接收回调可能被调用多次，注意它如何根据剩余容量拒绝过大的响应。失败由 HTTP 层释放缓冲区，成功则交给调用方。调试时避免记录含凭据的请求地址。
+
+## 6. 跟踪每张贴纸如何保存
+
+[download.c](../src/core/download.c) 的 `tg_download()` 根据实际总数生成布尔数组。选中第 3 张时保留原编号 003。已有文件按策略跳过，其他情况调用 `tg_fetch()` 获取文件路径和原始字节。远端路径只用于请求，本地文件名由列表编号和媒体类型构成。
+
+[files.c](../src/platform/files.c) 的 `tg_save()` 独占创建同目录临时文件，写入并关闭，检查取消标记，最后才提交。查看 [test_files.c](../tests/test_files.c) 中的回调，观察如何模拟最晚一次取消并验证旧成品仍在。下载结束后依次释放原件缓冲区、选择数组、贴纸列表和网络句柄。
+
+## 7. 用测试和 Git 验证理解
 
 ```powershell
 ctest --test-dir build -R core.selection -V
 ctest --test-dir build -R cli.bad_selection -V
 git log --oneline
-git show HEAD -- src/core/selection.c
+git show 09b5a9d -- src/core/selection.c
+git diff 09b5a9d HEAD -- src/cli/main.c
 git status --short
 ```
 

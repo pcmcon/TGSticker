@@ -18,6 +18,8 @@ typedef struct {
     const char *output;
     const char *config;
     const char *proxy;
+    const char *conflict;
+    bool retry_set;
     bool no_proxy;
     bool keep_original;
     unsigned int connect_timeout;

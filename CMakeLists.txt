@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TGSticker VERSION 0.1.0 LANGUAGES C)
+project(TGSticker VERSION 0.2.0 LANGUAGES C)
 
 option(TG_BUILD_GUI "Build the Win32 GUI" OFF)
 option(TG_ENABLE_ANIMATION "Enable animation conversion" OFF)
@@ -21,17 +21,41 @@ else()
     add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-add_library(sticker_core STATIC src/core/link.c src/core/selection.c)
-target_include_directories(sticker_core PUBLIC include)
-
-add_executable(tgsticker src/cli/main.c src/cli/args.c)
-target_link_libraries(tgsticker PRIVATE sticker_core)
-target_compile_definitions(tgsticker PRIVATE TG_VERSION="${PROJECT_VERSION}")
 if(WIN32)
-    target_sources(tgsticker PRIVATE src/platform/windows.c)
-    if(MINGW)
-        target_link_options(tgsticker PRIVATE -municode)
+    list(PREPEND CMAKE_PREFIX_PATH "${PROJECT_SOURCE_DIR}/build-deps/prefix")
+endif()
+find_package(CURL 7.62 REQUIRED)
+find_path(CJSON_INCLUDE_DIR cJSON.h PATH_SUFFIXES cjson REQUIRED)
+find_library(CJSON_LIBRARY NAMES cjson REQUIRED)
+
+add_library(sticker_core STATIC src/core/link.c src/core/selection.c
+    src/core/config.c src/core/http.c src/core/telegram.c src/core/download.c
+    src/platform/files.c)
+target_include_directories(sticker_core PUBLIC include)
+target_include_directories(sticker_core PRIVATE "${CJSON_INCLUDE_DIR}")
+target_link_libraries(sticker_core PRIVATE CURL::libcurl "${CJSON_LIBRARY}")
+if(NOT WIN32)
+    target_link_libraries(sticker_core PRIVATE m)
+endif()
+
+function(add_cli target)
+    add_executable(${target} "${PROJECT_SOURCE_DIR}/src/cli/main.c"
+        "${PROJECT_SOURCE_DIR}/src/cli/args.c")
+    target_link_libraries(${target} PRIVATE sticker_core)
+    target_compile_definitions(${target} PRIVATE TG_VERSION="${PROJECT_VERSION}")
+    if(WIN32)
+        target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src/platform/windows.c")
+        if(MINGW)
+            target_link_options(${target} PRIVATE -municode)
+        endif()
     endif()
+endfunction()
+add_cli(tgsticker)
+
+install(TARGETS tgsticker RUNTIME DESTINATION .)
+install(FILES config.example.json README.md DESTINATION .)
+if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/build-deps/prefix/licenses")
+    install(DIRECTORY build-deps/prefix/licenses DESTINATION .)
 endif()
 
 if(BUILD_TESTING)

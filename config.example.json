@@ -1,0 +1,19 @@
+{
+  "network": {
+    "proxy_mode": "auto",
+    "proxy_url": "",
+    "connect_timeout": 10,
+    "transfer_timeout": 60,
+    "retry_count": 3,
+    "concurrency": 1
+  },
+  "download": {
+    "output_dir": "./stickers",
+    "keep_original": true,
+    "on_conflict": "skip"
+  },
+  "convert": {
+    "static_format": "png",
+    "animated_format": "gif"
+  }
+}
