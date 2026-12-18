@@ -76,7 +76,26 @@ ctest --test-dir build -R "core.png|cli.convert_files" -V
 
 注意两个缓冲区的释放方式。WebP 解码器返回的像素数组由 `WebPFree()` 释放。PNG 字节数组由程序自己分配，编码成功后交给调用方，写入结束再用 `free()` 释放。两种入口共用 `tg_write_output()` 和 `tg_save()`，所以重名、临时文件和取消逻辑保持一致。
 
-## 8. 用测试和 Git 验证理解
+## 8. 从 Win32 窗口进入同一个核心库
+
+从 [GUI 入口](../src/gui/win32/main.c) 的 `wWinMain()` 开始。它初始化 COM，在栈上创建 `gui_state`，然后创建主窗口。消息循环中 `GetMessageW()` 等待消息，`IsDialogMessageW()` 处理 Tab 等键盘导航，其余消息通过 `DispatchMessageW()` 交给窗口过程。窗口退出前，这份状态始终有效。
+
+[window.c](../src/gui/win32/window.c) 的 `window_proc()` 在 WM_CREATE 中把状态指针存入 GWLP_USERDATA。点击「解析」后，WM_COMMAND 进入 `start()`。主线程负责读取控件，把地址、凭据和配置复制到堆上的 `gui_job`，再用 `_beginthreadex()` 启动工作线程。下载时会从复选框生成按原编号排列的选择串，交给和 CLI 相同的 `tg_download()`。
+
+[worker.c](../src/gui/win32/worker.c) 的 `run_job()` 独占网络会话。工作线程用 `PostMessageW()` 通知主线程，自己不操作控件。请沿下面的顺序观察对象的所有权。
+
+| 消息 | 主线程如何处理 |
+| --- | --- |
+| WM_TG_SET | 接收列表。工作线程在预览期间继续只读访问，完成前不能释放或替换它 |
+| WM_TG_IMAGE | 接管单张位图，存入预览缓存。若消息投递失败，工作线程负责删除位图 |
+| WM_TG_PROGRESS | 根据完成数和贴纸编号更新进度条及状态文字 |
+| WM_TG_DONE | 等待线程返回，关闭线程句柄，释放任务结构和选择串 |
+
+在 [controls.c](../src/gui/win32/controls.c) 中，窗口缩放由 WM_SIZE 触发布局计算，WM_DPICHANGED 还会更新系统字体和图标列表。列表只显示 [preview.c](../src/gui/win32/preview.c) 生成的预览。WebP 使用 libwebp 解码，JPEG 使用 Windows WIC 解码。缩略图白底合成与透明 PNG 导出使用不同的缓冲区。
+
+取消时，主线程通过 `InterlockedExchange()` 设置标志。核心库通过回调读取标志。关闭窗口也走这条路径，直到收到完成消息才销毁窗口，因此进行中的消息仍有接收者。可对照 [test_gui.c](../tests/test_gui.c) 末尾的慢响应测试，观察取消与关闭的差别。
+
+## 9. 用测试和 Git 验证理解
 
 ```powershell
 ctest --test-dir build -R core.selection -V

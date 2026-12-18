@@ -69,6 +69,11 @@ static bool read_sticker(const cJSON *obj, tg_sticker *item)
         !cJSON_IsBool(animated) || !cJSON_IsBool(video) ||
         (cJSON_IsTrue(animated) && cJSON_IsTrue(video))) return false;
     strcpy(item->file_id, id);
+    const cJSON *thumb = cJSON_GetObjectItemCaseSensitive(obj, "thumbnail");
+    const char *preview = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(thumb, "file_id"));
+    if (preview && strlen(preview) < sizeof(item->thumbnail_id)) {
+        strcpy(item->thumbnail_id, preview);
+    }
     item->width = width->valueint;
     item->height = height->valueint;
     item->media = cJSON_IsTrue(video) ? TG_VIDEO : cJSON_IsTrue(animated) ? TG_ANIMATED : TG_STATIC;
@@ -132,17 +137,42 @@ static bool safe_remote_path(const char *path)
     return false;
 }
 
-tg_result tg_fetch(tg_session *s, const char *id, tg_buffer *body)
+static tg_result fetch_file(tg_session *s, const char *id, request_kind kind, tg_buffer *body)
 {
     cJSON *file = NULL;
     tg_result result = api(s, GET_FILE, id, &file);
     if (result.code) return result;
     const char *path = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(file, "file_path"));
     if (safe_remote_path(path)) {
-        result = tg_http(s, GET_BYTES, path, body, NULL);
+        result = tg_http(s, kind, path, body, NULL);
     } else {
         result = (tg_result){TG_API, "拒绝不安全的文件路径。"};
     }
     cJSON_Delete(file);
     return result;
+}
+
+tg_result tg_fetch(tg_session *s, const char *id, tg_buffer *body)
+{
+    return fetch_file(s, id, GET_BYTES, body);
+}
+
+tg_result tg_get_thumbnail(tg_session *s, const tg_sticker *item, tg_thumbnail *out)
+{
+    *out = (tg_thumbnail){0};
+    if (!*item->thumbnail_id) return (tg_result){TG_UNAVAILABLE, "无缩略图。"};
+    if (s->rate_limited) return (tg_result){TG_API, "已暂停预览请求，请稍后再试。"};
+    tg_buffer body = {0};
+    tg_result result = fetch_file(s, item->thumbnail_id, GET_THUMBNAIL, &body);
+    if (!result.code) {
+        out->data = body.data;
+        out->length = body.length;
+    }
+    return result;
+}
+
+void tg_free_thumbnail(tg_thumbnail *image)
+{
+    free(image->data);
+    *image = (tg_thumbnail){0};
 }

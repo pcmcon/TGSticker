@@ -17,7 +17,7 @@ typedef struct {
     bool too_large;
 } tg_buffer;
 
-typedef enum { PROBE, GET_ME, GET_SET, GET_FILE, GET_BYTES } request_kind;
+typedef enum { PROBE, GET_ME, GET_SET, GET_FILE, GET_BYTES, GET_THUMBNAIL } request_kind;
 
 bool tg_cancelled(const tg_session *session);
 tg_result tg_fetch(tg_session *session, const char *id, tg_buffer *body);

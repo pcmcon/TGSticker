@@ -264,16 +264,18 @@ tg_result tg_http(tg_session *s, request_kind kind, const char *value,
         if (!token || !*token) return (tg_result){TG_AUTH, "请设置 TG_BOT_TOKEN。"};
         if (strlen(token) > 256 || strspn(token, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-:") != strlen(token))
             return (tg_result){TG_AUTH, "Bot Token 格式无效。"};
-        if (kind != GET_BYTES && strspn(value, alphabet) != strlen(value))
+        bool file = kind == GET_BYTES || kind == GET_THUMBNAIL;
+        if (!file && strspn(value, alphabet) != strlen(value))
             return (tg_result){TG_API, "请求参数包含非法字符。"};
         const char *method = kind == GET_ME ? "getMe" : kind == GET_SET ?
             "getStickerSet?name=" : kind == GET_FILE ? "getFile?file_id=" : "";
         int n = snprintf(url, sizeof(url), "%s/%sbot%s/%s%s", origin,
-                         kind == GET_BYTES ? "file/" : "", token, method, value);
+                         file ? "file/" : "", token, method, value);
         if (n < 0 || (size_t)n >= sizeof(url)) return (tg_result){TG_API, "请求参数过长。"};
     }
 
-    *b = (tg_buffer){.limit = (kind == GET_BYTES ? 20u : 2u) * 1024u * 1024u};
+    size_t limit_mb = kind == GET_BYTES ? 20u : kind == GET_THUMBNAIL ? 1u : 2u;
+    *b = (tg_buffer){.limit = limit_mb * 1024u * 1024u};
     tg_result result = {TG_CANCELLED, "已取消。"};
     for (unsigned attempt = 0; !tg_cancelled(s); ++attempt) {
         bool retry = false;

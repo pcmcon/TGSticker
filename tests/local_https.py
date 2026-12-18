@@ -14,7 +14,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-program, openssl = sys.argv[1:]
+program, openssl = sys.argv[1:3]
 token = "123:" + secrets.token_hex(12)
 password = secrets.token_hex(12)
 authorization = "Basic " + base64.b64encode(("local:" + password).encode()).decode()
@@ -41,6 +41,11 @@ def response(target):
             return 429, {"parameters": {"retry_after": 1}}
         stickers = [dict(file_id=str(i), width=512, height=400 + i,
                          is_animated=i == 2, is_video=i == 3) for i in (1, 2, 3)]
+        if scenario == "gui":
+            if parsed.query == "name=slow":
+                time.sleep(1)
+            stickers[0]["thumbnail"] = {"file_id": "preview_webp"}
+            stickers[1]["thumbnail"] = {"file_id": "preview_jpg"}
         return 200, {"ok": True, "result": {"title": "测试贴纸", "stickers": stickers}}
     if method == "getFile":
         if scenario == "rate_block":
@@ -48,6 +53,10 @@ def response(target):
         number = parsed.query.split("=")[-1]
         path = "../escape" if scenario == "unsafe" else "stickers/" + number
         return 200, {"ok": True, "result": {"file_path": path}}
+    if method == "preview_webp":
+        return 200, samples[0]
+    if method == "preview_jpg":
+        return 200, Path(__file__).with_name("preview.jpg").read_bytes()
     if method in ("1", "2", "3"):
         if scenario == "broken_webp":
             return 200, samples[0][:24]
@@ -80,7 +89,7 @@ class Handler(socketserver.BaseRequestHandler):
             req = headers(conn)
             if not req or req[0].split()[:2] != ["CONNECT", f"127.0.0.1:{origin.server_address[1]}"]:
                 return
-            if scenario == "407" or (scenario == "login" and
+            if scenario == "407" or (scenario in ("login", "gui") and
                                      "Proxy-Authorization: " + authorization not in req):
                 conn.sendall(b'HTTP/1.1 407 Auth\r\nProxy-Authenticate: Basic realm="test"\r\n'
                              b'Content-Length: 0\r\n\r\n')
@@ -265,7 +274,18 @@ with tempfile.TemporaryDirectory() as tmp:
     origin, proxy = server(False), server(True)
     proxy_url = "http://127.0.0.1:" + str(proxy.server_address[1])
     try:
-        exercise()
+        if sys.argv[3:] == ["gui"]:
+            run(0, "integration", mode="gui", env={"TG_PROXY_PASSWORD": password})
+            assert "direct" not in trace and "getMe" in trace
+            assert "preview_webp" in trace and "preview_jpg" in trace
+            assert "1" in trace and "2" not in trace and "3" in trace
+            folder = work / "中文 图包" / "example"
+            assert (folder / "001.png").read_bytes().startswith(b"\x89PNG")
+            assert (folder / "003.webm").read_bytes() == samples[2]
+            assert not (folder / "002.tgs").exists()
+            assert not list(work.rglob("*.part"))
+        else:
+            exercise()
     finally:
         for service in (proxy, origin):
             service.shutdown()

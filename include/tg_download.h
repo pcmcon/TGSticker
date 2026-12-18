@@ -30,6 +30,7 @@ typedef struct {
 
 typedef struct {
     char file_id[512];
+    char thumbnail_id[512]; /* 可选。空字符串表示没有可用的预览。 */
     tg_media media;
     int width, height;
 } tg_sticker;
@@ -71,6 +72,13 @@ void tg_close(tg_session *session);
 tg_result tg_check(tg_session *session, tg_check_report *report);
 tg_result tg_get_set(tg_session *session, const tg_set_name *name, tg_set *set);
 void tg_free_set(tg_set *set);
+/* 仅获取 Telegram 提供的缩略图，不用原件代替。成功后调用 tg_free_thumbnail。 */
+typedef struct {
+    unsigned char *data;
+    size_t length;
+} tg_thumbnail;
+tg_result tg_get_thumbnail(tg_session *session, const tg_sticker *item, tg_thumbnail *out);
+void tg_free_thumbnail(tg_thumbnail *image);
 tg_result tg_download(tg_session *session, const tg_set *set, const char *selection,
                       tg_summary *summary);
 

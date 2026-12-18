@@ -1,6 +1,18 @@
-# TGSticker 0.3.0
+# TGSticker 0.4.0
 
-TGSticker 是轻量的 Telegram 贴纸命令行工具。第三阶段支持静态 WebP 转透明 PNG、离线批处理、网络诊断、贴纸列表和原件下载。静态、动画和视频原件分别保存为 WebP、TGS 和 WebM。
+TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两者共用同一个 C17 核心库，支持网络诊断、贴纸列表、原件下载和静态 WebP 转透明 PNG。离线批处理请使用命令行。
+
+## Windows 图形界面
+
+解压含 GUI 的便携包，双击 `tgsticker-gui.exe`。界面使用 Win32 Unicode 和系统控件，建议 Windows 10 1607 及以上版本。
+
+1. 在顶部输入贴纸链接或短名称。展开「网络设置」后可载入 JSON 配置，也可以直接选择自动代理、手动 HTTP 或强制直连。手动模式将用户名、密码与代理地址分开填写。换地址后需要重新填写代理凭据。
+2. 点击「测试连接」检查网络、代理隧道和 TLS。留空 Bot Token 会跳过认证。要解析贴纸包，请在密码框输入自己的 Token。GUI 不从环境变量自动填入凭据，不保存密码或 Token，也不会将配置写回磁盘。
+3. 点击「解析」或在链接框按 Enter。列表默认全选，点击缩略图、编号或复选框可切换勾选，也可以用全选、反选和清空。下载以复选框为准。更改链接或 Token 后需重新解析。
+4. 选择格式、同名策略和保存目录，再点击「下载选中」。建议使用「浏览」指定绝对路径。下载后的子目录使用贴纸包短名称。静态贴纸可导出透明 PNG，动画转换尚未实现，会保留原件并提示。
+5. 加载预览时可以先勾选，点「取消」可停止预览并保留已解析的列表。下载期间取消会保留已提交的文件。任务运行中关闭窗口会先请求取消，等待后台任务释放资源再退出。
+
+为限制内存和代理流量，最多加载前 200 张的缩略图，单个预览文件限制 1 MiB，宽高均不超过 1024 像素。缺少预览的贴纸仍可按编号下载。遇到网络错误会暂停预览加载。缩略图只用于列表显示，不会替代原件。
 
 ## 离线转换
 
@@ -104,6 +116,21 @@ cmake --install build-release --prefix dist/TGSticker --strip
 
 使用上述 Windows 配置时，便携目录中的 licenses 包含五个依赖的声明和 WebP 专利说明。程序使用 Windows 系统库和 UCRT，无需随包附带其他 DLL。不要混用不同编译器产生的静态库。
 
+### Windows 可选 GUI
+
+准备好前述依赖后，另建构建目录。开启 GUI 后同时生成两个程序，默认构建仍只生成 CLI 和已启用的测试。GUI 额外使用系统自带的 Common Controls、WIC 和文件选择器。MinGW 需要 windres。
+
+```powershell
+cmake -S . -B build-gui -G Ninja -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=OFF -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-gui
+ctest --test-dir build-gui --output-on-failure
+cmake -S . -B build-gui-release -G Ninja -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build-gui-release
+cmake --install build-gui-release --prefix dist/TGSticker --strip
+```
+
+手工验收时可先在空 Token 下测试代理，再用自己的测试包尝试只勾选第 1、3 张、保存到含空格的中文目录、调整窗口大小和跨屏移动。若要完全离线，请使用下方的模拟服务测试。
+
 ### Linux 和 macOS
 
 先准备系统开发库，例如 Ubuntu 的 libcurl4-openssl-dev、libcjson-dev、libwebp-dev、libpng-dev、zlib1g-dev。未在这些平台实测。
@@ -117,7 +144,7 @@ ctest --test-dir build --output-on-failure
 
 ### 测试与学习
 
-默认 46 项离线测试不需要账号。可选第 47 项 local.https 需要开发机上的 Python 3.9+ 和支持 -addext 的 OpenSSL 命令行。它启动本机模拟服务，生成临时证书和虚构凭据。生产程序不接受测试端点或测试 CA。若 OpenSSL 不在 PATH，请附加 `-DTG_OPENSSL=完整可执行文件路径`。
+默认 46 项离线测试不需要账号。启用 GUI 后增加隐藏窗口测试 gui.window。可选的 TG_TEST_HTTPS 会运行 local.https，启用 GUI 时还会运行 gui.https。测试服务需要开发机上的 Python 3.9+ 和支持 -addext 的 OpenSSL 命令行。它只使用本机回环地址、临时证书和虚构凭据。生产程序不接受测试端点或测试 CA。若 OpenSSL 不在 PATH，请附加 `-DTG_OPENSSL=完整可执行文件路径`。
 
 ```powershell
 cmake -S . -B build -DTG_TEST_HTTPS=ON
@@ -125,4 +152,4 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Windows 11 x64、MinGW-w64 GCC 16.2.0、CMake 4.4.4、Ninja 1.13.2 下，Debug 和 Release 均通过 47 项离线测试。Release 测试构建额外启用 GCC 的 `-Werror -fanalyzer`。未使用真实账号联调。源码仓库还包含 [学习指南](docs/LEARNING.md) 和 [开发任务书](TGSticker-Codex.md)。
+验证环境为 Windows 11 x64、MinGW-w64 GCC 16.2.0、CMake 4.4.4、Ninja 1.13.2。GUI 版可在上述 build-gui 和 build-gui-release 目录分别启用 `-DTG_TEST_HTTPS=ON` 运行全部 49 项测试。Release 测试构建额外启用 GCC 的 `-Werror -fanalyzer`。未使用真实账号联调，未实测其他系统、编译器或物理多显示器。源码仓库还包含 [学习指南](docs/LEARNING.md) 和 [开发任务书](TGSticker-Codex.md)。
