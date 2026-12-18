@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TGSticker VERSION 0.2.0 LANGUAGES C)
+project(TGSticker VERSION 0.3.0 LANGUAGES C)
 
 option(TG_BUILD_GUI "Build the Win32 GUI" OFF)
 option(TG_ENABLE_ANIMATION "Enable animation conversion" OFF)
@@ -23,17 +23,22 @@ endif()
 
 if(WIN32)
     list(PREPEND CMAKE_PREFIX_PATH "${PROJECT_SOURCE_DIR}/build-deps/prefix")
+    # Windows 下 zlib 1.4 的静态库名带 s，旧版 FindZLIB 不认识它。
+    find_library(ZLIB_LIBRARY NAMES zs libzs PATHS "${PROJECT_SOURCE_DIR}/build-deps/prefix/lib" NO_DEFAULT_PATH)
 endif()
 find_package(CURL 7.62 REQUIRED)
 find_path(CJSON_INCLUDE_DIR cJSON.h PATH_SUFFIXES cjson REQUIRED)
 find_library(CJSON_LIBRARY NAMES cjson REQUIRED)
+find_package(PNG 1.6 REQUIRED)
+find_path(WEBP_INCLUDE_DIR webp/decode.h REQUIRED)
+find_library(WEBP_LIBRARY NAMES webpdecoder webp REQUIRED)
 
 add_library(sticker_core STATIC src/core/link.c src/core/selection.c
     src/core/config.c src/core/http.c src/core/telegram.c src/core/download.c
-    src/platform/files.c)
+    src/core/convert.c src/core/png.c src/platform/files.c)
 target_include_directories(sticker_core PUBLIC include)
-target_include_directories(sticker_core PRIVATE "${CJSON_INCLUDE_DIR}")
-target_link_libraries(sticker_core PRIVATE CURL::libcurl "${CJSON_LIBRARY}")
+target_include_directories(sticker_core PRIVATE "${CJSON_INCLUDE_DIR}" "${WEBP_INCLUDE_DIR}")
+target_link_libraries(sticker_core PRIVATE CURL::libcurl "${CJSON_LIBRARY}" PNG::PNG "${WEBP_LIBRARY}")
 if(NOT WIN32)
     target_link_libraries(sticker_core PRIVATE m)
 endif()

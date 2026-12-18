@@ -1,6 +1,6 @@
 # 跟着一条下载命令学习 C
 
-第二阶段可以跟踪到原件落盘。example 是占位名，真实下载需要自己的 Bot Token 和有效包名。只读源码或运行本地测试时无需账号。
+第三阶段可以跟踪到原件落盘和透明 PNG 编码。example 是占位名，真实下载需要自己的 Bot Token 和有效包名。只读源码或运行本地测试时无需账号。
 
 ```powershell
 .\build\tgsticker.exe download https://t.me/addstickers/example --select "1,3-5"
@@ -59,7 +59,24 @@ CLI 第一次调用 `tg_parse_selection()` 时传入空的输出指针。此时�
 
 [files.c](../src/platform/files.c) 的 `tg_save()` 独占创建同目录临时文件，写入并关闭，检查取消标记，最后才提交。查看 [test_files.c](../tests/test_files.c) 中的回调，观察如何模拟最晚一次取消并验证旧成品仍在。下载结束后依次释放原件缓冲区、选择数组、贴纸列表和网络句柄。
 
-## 7. 用测试和 Git 验证理解
+## 7. 观察静态转换怎样复用下载逻辑
+
+在仓库根目录运行下面的命令。测试样本是一个 4×2 的无损 WebP，输出文件在构建目录内，原件保持不变。
+
+```powershell
+.\build\tgsticker.exe convert .\tests\alpha.webp --format png --output .\build\demo
+ctest --test-dir build -R "core.png|cli.convert_files" -V
+```
+
+在 [main.c](../src/cli/main.c) 中跟进 `execute()`。它遇到 convert 就直接调用 [convert.c](../src/core/convert.c) 的 `tg_convert()`，因此无需读取 Token 或创建网络句柄。单文件和目录模式都调用 `visit()`。目录模式下平台层负责枚举，核心库根据扩展名选择处理方式。每次只读取一个文件。
+
+本地文件和网络收到的原始字节最终进入 [png.c](../src/core/png.c) 的 `tg_webp_to_png()`。先用 `WebPGetFeatures()` 读尺寸和动画标志，再决定是否解码。宽高与像素总量都有限制，避免很小的压缩文件迫使程序分配巨大的像素缓冲区。
+
+每个像素包含红、绿、蓝和透明度四个字节。样本中有一个像素是 `(210, 85, 7, 128)`。如果提前把颜色乘以透明度，红色就会降到约 105。写入 PNG 后显示程序还会按透明度合成背景，边缘就会偏暗。因此这里将原始 RGBA 直接交给 libpng。[test_png.c](../tests/test_png.c) 重新解码成品，对比尺寸和全部 32 个像素字节。
+
+注意两个缓冲区的释放方式。WebP 解码器返回的像素数组由 `WebPFree()` 释放。PNG 字节数组由程序自己分配，编码成功后交给调用方，写入结束再用 `free()` 释放。两种入口共用 `tg_write_output()` 和 `tg_save()`，所以重名、临时文件和取消逻辑保持一致。
+
+## 8. 用测试和 Git 验证理解
 
 ```powershell
 ctest --test-dir build -R core.selection -V

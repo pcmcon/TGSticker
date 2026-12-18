@@ -31,10 +31,47 @@ static bool ensure_dir(const char *path)
            !(attr & FILE_ATTRIBUTE_REPARSE_POINT);
 }
 
-bool tg_exists(const char *path)
+path_kind tg_path_kind(const char *path)
 {
     wchar_t wide[4608];
-    return wide_path(path, wide) && GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES;
+    if (!wide_path(path, wide)) return PATH_OTHER;
+    DWORD attr = GetFileAttributesW(wide);
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? PATH_MISSING : PATH_OTHER;
+    }
+    if (attr & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) return PATH_OTHER;
+    return attr & FILE_ATTRIBUTE_DIRECTORY ? PATH_DIRECTORY : PATH_REGULAR;
+}
+
+bool tg_visit_files(const char *dir, file_visitor visit, void *context)
+{
+    char pattern[4608];
+    wchar_t wide[4608];
+    int n = snprintf(pattern, sizeof(pattern), "%s/*", dir);
+    if (n < 0 || (size_t)n >= sizeof(pattern) || !wide_path(pattern, wide)) return false;
+    WIN32_FIND_DATAW entry;
+    HANDLE search = FindFirstFileW(wide, &entry);
+    if (search == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    bool ok = true;
+    for (;;) {
+        if (!(entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT |
+                                        FILE_ATTRIBUTE_DEVICE))) {
+            char name[1024];
+            if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, entry.cFileName, -1,
+                                     name, sizeof(name), NULL, NULL)) {
+                ok = false;
+                break;
+            }
+            if (!visit(name, context)) break;
+        }
+        if (!FindNextFileW(search, &entry)) {
+            ok = GetLastError() == ERROR_NO_MORE_FILES;
+            break;
+        }
+    }
+    FindClose(search);
+    return ok;
 }
 
 void tg_sleep_ms(unsigned ms)
@@ -63,6 +100,8 @@ static void remove_temp(const char *path)
     if (wide_path(path, wide)) DeleteFileW(wide);
 }
 #else
+#include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -79,10 +118,35 @@ static bool ensure_dir(const char *path)
     return errno == EEXIST && lstat(path, &info) == 0 && S_ISDIR(info.st_mode);
 }
 
-bool tg_exists(const char *path)
+path_kind tg_path_kind(const char *path)
 {
     struct stat info;
-    return lstat(path, &info) == 0;
+    if (lstat(path, &info) != 0) return errno == ENOENT ? PATH_MISSING : PATH_OTHER;
+    if (S_ISDIR(info.st_mode)) return PATH_DIRECTORY;
+    return S_ISREG(info.st_mode) ? PATH_REGULAR : PATH_OTHER;
+}
+
+bool tg_visit_files(const char *dir, file_visitor visit, void *context)
+{
+    DIR *stream = opendir(dir);
+    if (!stream) return false;
+    bool ok = true;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(stream);
+        if (!entry) {
+            ok = errno == 0;
+            break;
+        }
+        struct stat info;
+        if (fstatat(dirfd(stream), entry->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+            ok = false;
+            break;
+        }
+        if (S_ISREG(info.st_mode) && !visit(entry->d_name, context)) break;
+    }
+    closedir(stream);
+    return ok;
 }
 
 void tg_sleep_ms(unsigned ms)
@@ -110,6 +174,11 @@ static void remove_temp(const char *path)
     unlink(path);
 }
 #endif
+
+bool tg_exists(const char *path)
+{
+    return tg_path_kind(path) != PATH_MISSING;
+}
 
 bool tg_make_directory(const char *path)
 {

@@ -53,8 +53,9 @@ typedef struct {
 /* 以下指针仅在会话期间借用。进度回调在执行任务的线程上同步调用。 */
 typedef struct {
     const char *token, *proxy_user, *proxy_password;
+    const char *format; /* NULL 时下载原件，本地转换使用 auto。 */
     bool (*cancelled)(void *context);
-    void (*progress)(void *context, size_t number, tg_result result);
+    void (*progress)(void *context, size_t number, const char *filename, tg_result result);
     void *context;
 } tg_options;
 
@@ -62,6 +63,7 @@ typedef struct tg_session tg_session;
 
 const char *tg_config_load(tg_config *config, const char *path);
 const char *tg_config_validate(const tg_config *config);
+const char *tg_validate_formats(const tg_config *config);
 bool tg_conflict_parse(const char *text, tg_conflict *value);
 
 tg_result tg_open(tg_session **session, const tg_config *config, const tg_options *options);
@@ -71,5 +73,9 @@ tg_result tg_get_set(tg_session *session, const tg_set_name *name, tg_set *set);
 void tg_free_set(tg_set *set);
 tg_result tg_download(tg_session *session, const tg_set *set, const char *selection,
                       tg_summary *summary);
+
+/* 完全离线。output_dir 为 NULL 时保存在源文件旁边。 */
+tg_result tg_convert(const char *input, const char *output_dir, const tg_config *config,
+                     const tg_options *options, tg_summary *summary);
 
 #endif

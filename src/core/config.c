@@ -130,13 +130,18 @@ const char *tg_config_validate(const tg_config *c)
         return "超时范围为 1–86400 秒，重试 0–10 次，并发数需为正整数。";
     }
     if (!c->output[0]) return "输出目录不能为空。";
+    if (c->mode == TG_MANUAL && !*c->proxy) return "手动模式需要代理地址。";
+    if (strchr(c->proxy, '@')) return "代理地址不能包含凭据。";
+    return tg_validate_formats(c);
+}
+
+const char *tg_validate_formats(const tg_config *c)
+{
     if (strcmp(c->static_format, "png") && strcmp(c->static_format, "original")) {
         return "静态格式应为 png 或 original。";
     }
     if (strcmp(c->animated_format, "gif") && strcmp(c->animated_format, "original")) {
         return "动画格式应为 gif 或 original。";
     }
-    if (c->mode == TG_MANUAL && !*c->proxy) return "手动模式需要代理地址。";
-    if (strchr(c->proxy, '@')) return "代理地址不能包含凭据。";
     return NULL;
 }

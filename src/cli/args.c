@@ -57,7 +57,7 @@ static const char *parse_option(cli_args *args, const char *key, const char *val
         args->config = value;
     } else if (download && strcmp(key, "--select") == 0) {
         args->selection = value;
-    } else if (download && strcmp(key, "--on-conflict") == 0) {
+    } else if (media && strcmp(key, "--on-conflict") == 0) {
         args->conflict = value;
     } else if (media && strcmp(key, "--format") == 0) {
         if (!valid_format(value, download)) {
@@ -122,6 +122,8 @@ const char *parse_args(int argc, char **argv, cli_args *args)
             args->no_proxy = true;
         } else if (args->command == CMD_DOWNLOAD && strcmp(key, "--keep-original") == 0) {
             args->keep_original = true;
+        } else if (args->command == CMD_DOWNLOAD && strcmp(key, "--no-keep-original") == 0) {
+            args->no_keep_original = true;
         } else {
             if (i + 1 >= argc || !argv[i + 1][0] || argv[i + 1][0] == '-') {
                 return "选项未知或缺少有效的值。";
@@ -138,6 +140,9 @@ const char *parse_args(int argc, char **argv, cli_args *args)
     }
     if (args->proxy && args->no_proxy) {
         return "--proxy 与 --no-proxy 不能同时使用。";
+    }
+    if (args->keep_original && args->no_keep_original) {
+        return "--keep-original 与 --no-keep-original 不能同时使用。";
     }
     if (args->frame && (!args->format || strcmp(args->format, "png") != 0)) {
         return "--frame 需要同时指定 --format png。";

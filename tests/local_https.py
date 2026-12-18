@@ -18,7 +18,7 @@ program, openssl = sys.argv[1:]
 token = "123:" + secrets.token_hex(12)
 password = secrets.token_hex(12)
 authorization = "Basic " + base64.b64encode(("local:" + password).encode()).decode()
-samples = [b"RIFF1234WEBPtest", b"\x1f\x8b\x08mock", b"\x1a\x45\xdf\xa3mock"]
+samples = [Path(__file__).with_name("alpha.webp").read_bytes(), b"\x1f\x8b\x08mock", b"\x1a\x45\xdf\xa3mock"]
 trace = []
 scenario = ""
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -49,6 +49,10 @@ def response(target):
         path = "../escape" if scenario == "unsafe" else "stickers/" + number
         return 200, {"ok": True, "result": {"file_path": path}}
     if method in ("1", "2", "3"):
+        if scenario == "broken_webp":
+            return 200, samples[0][:24]
+        if scenario == "decode_error":
+            return 200, samples[0][:20] + b"\0" * (len(samples[0]) - 20)
         if scenario == "bad_file" and method == "2":
             return 200, b"bad"
         if scenario == "oversize":
@@ -215,6 +219,37 @@ def exercise():
     assert not list(folder.glob("*.part")) and target.read_bytes() == b"keep"
     run(0, *download, "--on-conflict", "overwrite")
     assert target.read_bytes() == samples[1]
+
+    png_only = [*download, "--format", "png", "--select", "1", "--no-keep-original",
+                "--output", "png"]
+    run(0, *png_only)
+    png = work / "png" / "_CON" / "001.png"
+    original_png = png.read_bytes()
+    assert original_png.startswith(b"\x89PNG\r\n\x1a\n") and not png.with_suffix(".webp").exists()
+    assert "跳过 1" in run(0, *png_only)
+    assert trace == ["CONNECT", "getStickerSet"]
+    run(5, *png_only, "--on-conflict", "overwrite", mode="broken_webp")
+    assert not png.with_suffix(".webp").exists()
+    run(6, *png_only, "--on-conflict", "overwrite", mode="decode_error")
+    assert png.with_suffix(".webp").exists()
+    assert png.read_bytes() == original_png and not list(work.rglob("*.part"))
+    mixed = work / "mixed" / "_CON"
+    assert "动画组件" in run(7, *download, "--format", "auto", "--output", "mixed")
+    assert (mixed / "001.png").read_bytes() == original_png
+    assert (mixed / "001.webp").read_bytes() == samples[0]
+    assert (mixed / "002.tgs").read_bytes() == samples[1]
+    assert (mixed / "003.webm").read_bytes() == samples[2]
+    assert not list(mixed.glob("*.gif"))
+    run(8, *download, "--format", "png", "--select", "2", "--no-keep-original", "--output", "raw")
+    assert (work / "raw" / "_CON" / "002.tgs").read_bytes() == samples[1]
+    config.write_text(json.dumps({"network": {"proxy_mode": "manual", "proxy_url": proxy_url},
+                                  "convert": {"animated_format": "original"},
+                                  "download": {"keep_original": False}}), encoding="utf-8")
+    run(0, *download, "--format", "auto", "--output", "configured")
+    configured = work / "configured" / "_CON"
+    assert (configured / "001.png").read_bytes() == original_png
+    assert not (configured / "001.webp").exists()
+    assert (configured / "003.webm").read_bytes() == samples[2]
 
 
 def make_certificate(cert, key):

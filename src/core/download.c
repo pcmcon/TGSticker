@@ -1,4 +1,5 @@
 #include "http.h"
+#include "convert.h"
 #include "../platform/files.h"
 
 #include <stdio.h>
@@ -22,47 +23,75 @@ static bool matches(const tg_buffer *b, tg_media media)
 {
     if (media == TG_VIDEO) return b->length >= 4 && !memcmp(b->data, "\x1a\x45\xdf\xa3", 4);
     if (media == TG_ANIMATED) return b->length >= 3 && !memcmp(b->data, "\x1f\x8b\x08", 3);
-    return b->length >= 12 && !memcmp(b->data, "RIFF", 4) && !memcmp(b->data + 8, "WEBP", 4);
+    if (b->length < 20 || memcmp(b->data, "RIFF", 4) || memcmp(b->data + 8, "WEBP", 4)) {
+        return false;
+    }
+    /* RIFF 的小端长度不包含开头 8 字节，截断的响应不能作为完整原件保存。 */
+    const unsigned char *p = b->data + 4;
+    size_t declared = p[0] | ((size_t)p[1] << 8) | ((size_t)p[2] << 16) | ((size_t)p[3] << 24);
+    return declared >= 12 && declared <= b->length - 8;
 }
 
 static tg_result save_one(tg_session *s, const tg_sticker *item, const char *dir,
                           size_t number, tg_summary *summary)
 {
+    const tg_config *config = s->config;
+    const tg_options *options = &s->options;
     const char *ext = item->media == TG_VIDEO ? "webm" : item->media == TG_ANIMATED ? "tgs" : "webp";
-    tg_conflict policy = s->config->conflict;
-    char path[4480];
+    const char *format = tg_format(config, options->format ? options->format : "original", item->media);
+    bool original = !strcmp(format, "original");
+    bool png = !strcmp(format, "png") && item->media == TG_STATIC;
+    bool keep = !png || config->keep_original;
+    char base[4480];
+    snprintf(base, sizeof(base), "%s/%03zu", dir, number);
+
+    bool need_raw = keep && !(config->conflict == TG_SKIP && tg_output_exists(base, ext));
+    bool need_png = png && !(config->conflict == TG_SKIP && tg_output_exists(base, "png"));
+    bool saved_raw = false, saved_png = false;
     tg_buffer body = {0};
-    tg_result result = {TG_FILE, "保存失败，请检查目录权限及可用空间。"};
-    for (unsigned suffix = 0; suffix < 10000; ++suffix) {
-        if (tg_cancelled(s)) break;
-        if (suffix) snprintf(path, sizeof(path), "%s/%03zu_%u.%s", dir, number, suffix, ext);
-        else snprintf(path, sizeof(path), "%s/%03zu.%s", dir, number, ext);
-        save_result status = EXISTS;
-        if (policy == TG_OVERWRITE || !tg_exists(path)) {
-            if (!body.data) {
-                tg_result fetched = tg_fetch(s, item->file_id, &body);
-                if (fetched.code) return fetched;
-                if (!matches(&body, item->media)) {
-                    result = (tg_result){TG_API, "文件头与贴纸类型不匹配。"};
-                    break;
-                }
-            }
-            status = tg_save(path, body.data, body.length, policy == TG_OVERWRITE, &s->options);
-        }
-        if (status == SAVED) {
-            ++summary->saved;
-            result = (tg_result){TG_OK, "已保存"};
-            break;
-        }
-        if (status == EXISTS && policy == TG_SKIP) {
-            ++summary->skipped;
-            result = (tg_result){TG_OK, "已跳过"};
-            break;
-        }
-        if (status != EXISTS || policy != TG_RENAME) break;
-    }
-    free(body.data);
+    tg_bytes encoded = {0};
+    tg_result result = {TG_OK, NULL};
     if (tg_cancelled(s)) return (tg_result){TG_CANCELLED, "已取消。"};
+    if (need_raw || need_png) {
+        result = tg_fetch(s, item->file_id, &body);
+        if (result.code) return result;
+        if (!matches(&body, item->media)) {
+            result = (tg_result){TG_API, "文件头与贴纸类型不匹配。"};
+            goto done;
+        }
+    }
+
+    tg_bytes raw = {body.data, body.length};
+    if (need_png) {
+        result = tg_webp_to_png(raw.data, raw.length, &encoded);
+        if (result.code) {
+            /* 解码失败时尽量留存原件，但不能拿坏数据替换已有成品。 */
+            tg_result backup = tg_write_output(base, ext, &raw, TG_SKIP, options, &saved_raw);
+            if (backup.code) result = backup;
+            else result.message = saved_raw ? "转换失败，已保存原件。" : "转换失败，已有原件未改动。";
+            goto done;
+        }
+    }
+    if (need_raw) {
+        result = tg_write_output(base, ext, &raw, config->conflict, options, &saved_raw);
+        if (result.code) goto done;
+    }
+    if (need_png) {
+        result = tg_write_output(base, "png", &encoded, config->conflict, options, &saved_png);
+        if (result.code) goto done;
+    }
+    if (!original && !png) {
+        result = (tg_result){TG_UNAVAILABLE, "缺少动画组件，已保留原件，未完成转换。"};
+    } else if (saved_raw || saved_png) {
+        ++summary->saved;
+        result.message = saved_png ? "已保存 PNG" : "已保存原件";
+    } else {
+        ++summary->skipped;
+        result.message = "已跳过";
+    }
+done:
+    free(encoded.data);
+    free(body.data);
     return result;
 }
 
@@ -91,7 +120,7 @@ tg_result tg_download(tg_session *s, const tg_set *set, const char *selection, t
     for (size_t i = 0; i < set->count; ++i) {
         if (!selected[i]) continue;
         tg_result item = save_one(s, &set->items[i], dir, i + 1, summary);
-        if (s->options.progress) s->options.progress(s->options.context, i + 1, item);
+        if (s->options.progress) s->options.progress(s->options.context, i + 1, NULL, item);
         if (item.code) {
             result = item;
             if (item.code == TG_CANCELLED) goto done;

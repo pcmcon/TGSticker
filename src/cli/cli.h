@@ -22,6 +22,7 @@ typedef struct {
     bool retry_set;
     bool no_proxy;
     bool keep_original;
+    bool no_keep_original;
     unsigned int connect_timeout;
     unsigned int timeout;
     unsigned int retry;

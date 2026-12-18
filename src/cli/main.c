@@ -30,7 +30,7 @@ static void show_help(cli_command command)
             "  download   下载整包或指定编号\n"
             "  convert    离线转换文件或目录\n"
             "使用 tgsticker <命令> --help 查看选项。\n"
-            "当前支持原件下载，list 和 download 需要 TG_BOT_TOKEN。\n"
+            "支持下载原件与透明 PNG。convert 完全离线，list 和 download 需要 TG_BOT_TOKEN。\n"
             "退出码: 0 成功，1 内部错误，2 参数，3 网络，4 认证，5 API，\n"
             "        6 文件，7 部分失败，8 功能未实现，130 取消。\n");
         return;
@@ -44,23 +44,21 @@ static void show_help(cli_command command)
         write_text(false,
             "用法: tgsticker download <包名或链接> [选项]\n"
             "  --select 1,3-5    从 1 开始，默认整包，重复编号只选一次\n"
-            "  --format original|auto|png|gif  默认 original\n"
-            "  --keep-original   转换后保留原件\n"
+            "  --format original|auto|png  默认 original\n"
+            "  --keep-original / --no-keep-original  转换后是否保留原件，默认保留\n"
             "  --output <目录>   默认 ./stickers\n");
-        write_text(false, "  --on-conflict skip|overwrite|rename  默认 skip\n");
         break;
     case CMD_CONVERT:
         write_text(false,
             "用法: tgsticker convert <文件或目录> [选项]\n"
-            "  --format auto|png|gif  默认 auto，保留源文件\n"
-            "  --output <目录>        输出目录\n");
+            "  --format auto|png  默认 auto，静态 WebP 转透明 PNG，保留源文件\n"
+            "  --output <目录>    默认保存在源文件旁，目录只读取一层\n");
         break;
     }
     if (command == CMD_DOWNLOAD || command == CMD_CONVERT) {
         write_text(false,
-            "  --frame <编号>    配合 --format png，默认第 1 帧\n"
-            "  --size <像素>     指定尺寸，默认原始尺寸\n"
-            "  --fps <帧率>      默认保留源时序\n");
+            "  --on-conflict skip|overwrite|rename  默认 skip\n"
+            "保留原始尺寸。GIF、动画提帧、缩放和帧率调整尚未实现。\n");
     }
     if (command != CMD_CONVERT) {
         write_text(false,
@@ -72,8 +70,7 @@ static void show_help(cli_command command)
             "  --concurrency <数量>    默认 1\n");
     }
     write_text(false,
-        "  --config <文件>   配置文件路径\n"
-        "当前支持串行原件下载。转换和并发功能尚未实现。\n");
+        "  --config <文件>   配置文件路径\n");
 }
 
 static int invalid(const char *message)
@@ -97,11 +94,20 @@ static bool cancelled(void *context)
     return interrupted != 0;
 }
 
-static void progress(void *context, size_t number, tg_result result)
+static void progress(void *context, size_t number, const char *filename, tg_result result)
 {
     (void)context;
-    char line[256];
-    snprintf(line, sizeof(line), "[%03zu] %s\n", number, result.message);
+    char line[1280];
+    char safe_name[1024] = {0};
+    if (filename) {
+        /* 文件名来自本机目录，避免将其中的控制字符发送给终端。 */
+        for (size_t i = 0; i + 1 < sizeof(safe_name) && filename[i]; ++i) {
+            unsigned char c = (unsigned char)filename[i];
+            safe_name[i] = c < 32 || c == 127 ? '?' : filename[i];
+        }
+    }
+    snprintf(line, sizeof(line), "[%03zu] %s%s%s\n", number, safe_name,
+             filename ? "  " : "", result.message);
     write_text(true, line);
 }
 
@@ -120,6 +126,7 @@ static const char *load_config(tg_config *config, const cli_args *args)
     if (args->retry_set) config->retries = args->retry;
     if (args->concurrency) config->concurrency = args->concurrency;
     if (args->keep_original) config->keep_original = true;
+    if (args->no_keep_original) config->keep_original = false;
     if (args->output) {
         if (strlen(args->output) >= sizeof(config->output)) return "输出路径过长。";
         strcpy(config->output, args->output);
@@ -127,7 +134,7 @@ static const char *load_config(tg_config *config, const cli_args *args)
     if (args->conflict && !tg_conflict_parse(args->conflict, &config->conflict)) {
         return "重名策略应为 skip、overwrite 或 rename。";
     }
-    return tg_config_validate(config);
+    return args->command == CMD_CONVERT ? tg_validate_formats(config) : tg_config_validate(config);
 }
 
 static tg_result show_check(tg_session *session, bool has_token)
@@ -160,11 +167,27 @@ static void show_set(const tg_set *set)
     }
 }
 
+static void show_summary(const tg_summary *summary)
+{
+    char line[128];
+    snprintf(line, sizeof(line), "已保存 %zu，跳过 %zu，失败 %zu\n",
+             summary->saved, summary->skipped, summary->failed);
+    write_text(false, line);
+}
+
 static tg_result execute(const cli_args *args, const tg_set_name *name, const tg_config *config)
 {
     tg_options options = {
-        .token = getenv("TG_BOT_TOKEN"), .cancelled = cancelled, .progress = progress
+        .format = args->format, .cancelled = cancelled, .progress = progress
     };
+    /* 本地转换在读取环境凭据和创建网络会话之前就完成。 */
+    if (args->command == CMD_CONVERT) {
+        tg_summary summary;
+        tg_result result = tg_convert(args->input, args->output, config, &options, &summary);
+        if (summary.saved || summary.failed || summary.skipped) show_summary(&summary);
+        return result;
+    }
+    options.token = getenv("TG_BOT_TOKEN");
     if (config->mode == TG_MANUAL) {
         options.proxy_user = getenv("TG_PROXY_USER");
         options.proxy_password = getenv("TG_PROXY_PASSWORD");
@@ -182,10 +205,7 @@ static tg_result execute(const cli_args *args, const tg_set_name *name, const tg
         } else if (!result.code) {
             tg_summary summary;
             result = tg_download(session, &set, args->selection, &summary);
-            char line[128];
-            snprintf(line, sizeof(line), "已保存 %zu，跳过 %zu，失败 %zu\n",
-                     summary.saved, summary.skipped, summary.failed);
-            if (result.code != TG_INVALID) write_text(false, line);
+            if (result.code != TG_INVALID) show_summary(&summary);
         }
         tg_free_set(&set);
     }
@@ -219,12 +239,8 @@ int run_cli(int argc, char **argv)
             return invalid("无效的编号选择，请使用 1,3-5 这样的正整数或范围。");
         }
     }
-    if (args.command == CMD_CONVERT) {
-        write_text(true, "离线转换尚未实现。\n");
-        return CLI_UNAVAILABLE;
-    }
-    if ((args.format && strcmp(args.format, "original")) || args.fps || args.size) {
-        write_text(true, "当前仅支持原件下载，请使用 --format original。\n");
+    if (args.fps || args.size || args.frame > 1) {
+        write_text(true, "动画提帧、帧率调整和缩放尚未实现。\n");
         return CLI_UNAVAILABLE;
     }
     tg_config config;
