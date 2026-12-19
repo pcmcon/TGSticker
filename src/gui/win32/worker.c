@@ -10,7 +10,9 @@ static void report(void *context, size_t number, const char *filename, tg_result
 {
     (void)filename;
     gui_job *job = context;
-    if (result.code && !job->detail) job->detail = result.message;
+    /* 混合包中即使先遇到 TGS，也要在最终状态栏提示 FFmpeg 缺失。 */
+    if (result.code && (!job->detail || (result.code == TG_UNAVAILABLE &&
+        job->source->items[number - 1].media == TG_VIDEO))) job->detail = result.message;
     ++job->completed;
     PostMessageW(job->window, WM_TG_PROGRESS, job->completed, (LPARAM)number);
 }
@@ -50,6 +52,7 @@ unsigned __stdcall run_job(void *arg)
 {
     gui_job *job = arg;
     tg_options options = {
+        .size = job->size, .fps = job->fps, .frame = job->frame,
         .token = job->token, .format = job->format,
         .proxy_user = job->user[0] ? job->user : NULL, .proxy_password = job->password,
         .context = job, .cancelled = cancelled, .progress = report

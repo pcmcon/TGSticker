@@ -125,6 +125,14 @@ static int smoke(gui_state *s, bool capture)
     CHECK(s->selected == 2 && !ListView_GetCheckState(grid, 1));
     choose(w, ID_FORMAT, 1);
     CHECK(IsWindowEnabled(GetDlgItem(w, ID_KEEP)));
+#ifdef TG_ENABLE_ANIMATION
+    CHECK(IsWindowEnabled(GetDlgItem(w, ID_VIDEO_FRAME)));
+    CHECK(!IsWindowEnabled(GetDlgItem(w, ID_VIDEO_FPS)));
+    choose(w, ID_FORMAT, 3);
+    CHECK(!IsWindowEnabled(GetDlgItem(w, ID_VIDEO_FRAME)));
+    CHECK(IsWindowEnabled(GetDlgItem(w, ID_VIDEO_FPS)));
+    CHECK(IsWindowEnabled(GetDlgItem(w, ID_VIDEO_SIZE)));
+#endif
     IWICImagingFactory *factory = NULL;
     CHECK(SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
                                      &IID_IWICImagingFactory, (void **)&factory)));
@@ -192,8 +200,24 @@ static int integration(gui_state *s)
     SetDlgItemTextW(w, ID_OUTPUT, L"中文 图包");
     click(w, ID_DOWNLOAD);
     CHECK(s->job && pump(s, 4000));
+#ifdef TG_ENABLE_ANIMATION
+    CHECK(contains(w, L"已保存 1") && contains(w, L"FFmpeg") && contains(w, L"PATH"));
+#else
     CHECK(contains(w, L"已保存 1") && contains(w, L"动画组件"));
+#endif
     CHECK(SendDlgItemMessageW(w, ID_PROGRESS, PBM_GETPOS, 0, 0) == 2);
+#ifdef TG_ENABLE_ANIMATION
+    if (GetEnvironmentVariableW(L"TG_TEST_FFMPEG_DIR", value, 512)) {
+        CHECK(SetEnvironmentVariableW(L"PATH", value));
+        ListView_SetCheckState(GetDlgItem(w, ID_GRID), 0, FALSE);
+        choose(w, ID_FORMAT, 3);
+        SetDlgItemTextW(w, ID_VIDEO_SIZE, L"32");
+        SetDlgItemTextW(w, ID_VIDEO_FPS, L"10");
+        click(w, ID_DOWNLOAD);
+        CHECK(s->job && pump(s, 4000));
+        CHECK(contains(w, L"已保存 1") && contains(w, L"失败 0"));
+    }
+#endif
     SetDlgItemTextW(w, ID_LINK, L"slow");
     click(w, ID_PARSE);
     CHECK(s->job && !pump(s, 100));

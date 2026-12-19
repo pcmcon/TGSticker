@@ -1,8 +1,8 @@
 # TGSticker 开发交接
 
-**当前基线为 v0.4.0，第四阶段已验收。第五阶段尚未开始。**
+**当前基线为 v0.5.0，已完成第五阶段中经用户确认的 WebM 范围。**
 
-新会话先完整阅读 [开发任务书](../TGSticker-Codex.md) 和本文，使用简体中文交流。下一步先评估动画方案、依赖兼容性、许可证、发布体积和实现风险，**等用户确认第五阶段方案后再写代码或引入新依赖**。既有功能的使用说明见 [README](../README.md)，源码阅读路线见 [LEARNING](LEARNING.md)。
+新会话先完整阅读 [开发任务书](../TGSticker-Codex.md) 和本文，使用简体中文交流。用户已明确暂缓 TGS 转换，FFmpeg 使用外部程序，缺失时由 CLI 和 GUI 提示。未引入 rlottie，未捆绑媒体程序。使用说明见 [README](../README.md)，源码路线见 [LEARNING](LEARNING.md)。
 
 ## 1. 从哪里继续
 
@@ -15,7 +15,9 @@
 | 3 | `e626f67` | 静态 WebP 转透明 PNG、离线批处理、重名及失败保护 |
 | 4 | `cdaa379` | Win32 中文界面、缩略图、多选、网络设置、后台任务与取消 |
 
-当前便携目录是 `dist/TGSticker/`。使用 `--strip` 安装后，CLI 为 1,553,422 字节，GUI 为 1,653,774 字节。`dist/TGSticker-0.4.0-win64.zip` 为 1,586,923 字节，含两个程序、示例配置、README 和许可证。导入表仅含 Windows 系统库及 UCRT。构建目录、下载缓存和发布包均被 Git 忽略，换机后需要重新构建。
+第五阶段便携目录为 `dist/TGSticker-0.5.0-win64/`，压缩包为同名 ZIP。CLI 1,562,638 字节，GUI 1,663,502 字节，ZIP 1,597,536 字节。已核对导入表仅有 Windows 系统库和 UCRT。包中无 FFmpeg、FFprobe 和测试程序。
+
+第四阶段便携目录是 `dist/TGSticker/`。使用 `--strip` 安装后，CLI 为 1,553,422 字节，GUI 为 1,653,774 字节。`dist/TGSticker-0.4.0-win64.zip` 为 1,586,923 字节，含两个程序、示例配置、README 和许可证。导入表仅含 Windows 系统库及 UCRT。构建目录、下载缓存和发布包均被 Git 忽略，换机后需要重新构建。
 
 ## 2. 构建环境与复现
 
@@ -23,7 +25,7 @@
 
 Windows 依赖由 [windows-deps.cmake](../cmake/windows-deps.cmake) 固定源码版本并校验 SHA-256。当前使用 curl 8.24.0、cJSON 1.7.19、libwebp 1.6.0、libpng 1.6.59、zlib 1.4。全部安装在项目内 `build-deps/prefix/`，现有缓存可直接复用。只有缺失或需要重建时才运行 `cmake -P cmake/windows-deps.cmake`。无网络时可先把脚本指定的五个压缩包放到 `build-deps/`。普通 CMake 配置不下载依赖。
 
-在仓库根目录用 PowerShell 执行。已有三个构建目录可直接增量构建，平时只运行与改动相关的一组。
+在仓库根目录用 PowerShell 执行。第四阶段已有三个构建目录可直接增量构建，平时只运行与改动相关的一组。
 
 ```powershell
 cmake --build build-cli-only
@@ -87,14 +89,25 @@ ctest --test-dir build-cli-only -R 'core[.]png|cli[.]convert_files|core[.]files'
 
 预期生成 `demo/alpha.png`，再次执行默认跳过。样本是 4×2 无损 WebP，`tests/test_png.c` 记录了全部 32 个 RGBA 字节。新增动画测试时建议保留这种可直接核对的预期值，并覆盖首帧、末帧、越界编号以及半透明边缘。测试通过后仍应检查退出码、stdout 与 stderr 是否符合 CLI 约定。
 
-## 5. 第五阶段待确认事项
+## 5. 第五阶段 WebM 转换
 
-当前 `TG_ENABLE_ANIMATION=ON` 会在顶层 CMake 明确报错，这是预留开关。尚未引入 rlottie。已安装 FFmpeg/FFprobe 8.1 Full Build，具备 libvpx-vp9、GIF、调色板和 Alpha 处理能力。本机构建为 GPLv3 或更高版本，单个可执行文件约 213 MiB。优先评估可选外部调用，暂未决定捆绑分发。
+Windows 11 x64 延续原有 MinGW、静态依赖和 Ninja。新增独立目录，不需要重建依赖。下列命令可复现本次 Release 测试和安装。
 
-1. 先比较 rlottie C 接口及可验证替代方案。核对 C++ 运行时、构建方式、许可证、TGS 特性覆盖、透明像素顺序和预乘处理。自有代码保持 C17。可复用 zlib 做有上限的 gzip 解压。
-2. 设计逐帧处理，避免缓存整段动画。验证 WebM VP9 解码是否保留透明通道。外部 FFmpeg 仅处理受控本地输入，使用平台进程接口和独立参数，不拼接 shell 命令。取消时只终止本次任务创建的子进程，释放管道和临时文件。
-3. 核对 `src/cli/args.c`、`main.c`、配置校验、GUI 格式选项和核心库中的未实现分支。已有 `--frame`、`--size`、`--fps` 解析，尚未接通动画处理。保持 GUI、动画开关独立，关闭动画时不查找、不下载、不链接相关依赖。
-4. 优先验收 TGS、WebM 转 GIF 和指定帧 PNG。使用本地可复现样本验证尺寸、帧数、时长、循环、透明背景、损坏输入、缺少组件、取消与失败清理。说明 GIF 调色板、二值透明和时间精度限制。之后再扩展 APNG 与动态 WebP。并发、代理扩展和跨平台发布回归留到第六阶段。
+```powershell
+cmake -S . -B build-animation -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DBUILD_TESTING=ON -DTG_TEST_MEDIA=ON -DTG_TEST_HTTPS=ON '-DTG_OPENSSL=D:/runtime/git/ucrt64/bin/openssl.exe' '-DCMAKE_C_FLAGS=-Werror -fanalyzer'
+cmake --build build-animation -j 6
+ctest --test-dir build-animation -j 6 --output-on-failure
+cmake --install build-animation --prefix dist/TGSticker-0.5.0-win64 --strip
+python tests/webm.py dist/TGSticker-0.5.0-win64/tgsticker.exe
+```
+
+- 动画版 54/54，关闭动画的 CLI 46/46，GUI Debug 和 Release 各 49/49。沙箱拦截回环连接时测试服务没有请求记录，在沙箱外用临时证书和模拟代理重跑通过。已对安装后的 CLI 重跑媒体测试。未使用真实 Telegram 账号，未实测其他操作系统或编译器。
+- 默认 TG_ENABLE_ANIMATION=OFF。开启时只新增自有 C17 源码。TG_TEST_MEDIA 是可选的开发测试，依赖 Python、FFmpeg 和 FFprobe。本机验证版本为 8.1 Full Build。Windows 运行时先检查程序目录，再检查 PATH 的本地绝对目录。只在实际请求 WebM 转换时启动 FFmpeg。
+- 入口为 `tg_encode()` → [webm.c](../src/core/webm.c) → [process.c](../src/platform/process.c)。FFmpeg 强制 Matroska 输入、libvpx-vp9 解码及 pipe 协议，标准流重定向到自动清理的文件。子进程使用精简环境，取消或 60 秒超时后终止并回收。保留 20 MiB 输入限制，设置解码像素上限、300 帧 GIF 上限和 32 MiB 输出限制。GIF 逐帧生成调色板。PNG 默认取首帧，用户帧号从 1 开始。
+- [媒体测试](../tests/webm.py) 验证尺寸、帧数、时长、循环、逐帧透明区域、缩放、帧率、首末帧、越界、损坏、重名和未安装 FFmpeg。测试专用慢进程只生成在构建目录的 tests/isolated，检查取消与凭据隔离。模拟下载覆盖保留原件、成功后不留原件、重复跳过，以及 GUI 的缺失提示和实际 GIF 输出。
+- 手工验证可按 LEARNING 末节运行两条命令。GUI 可在「透明 PNG」选择帧号，在「动态 GIF」调整帧率，留空保留默认值。不同 FFmpeg 构建可能缺少必要解码器或滤镜。GIF 二值透明和时间精度限制见 README。
+
+后续范围由用户决定。TGS、APNG、动态 WebP、并发、代理扩展和跨平台发布回归仍未实现或未验收。
 
 ## 6. 会话与提交约定
 
@@ -104,4 +117,4 @@ ctest --test-dir build-cli-only -R 'core[.]png|cli[.]convert_files|core[.]files'
 
 ### 新会话启动语
 
-> 继续开发当前目录的 TGSticker。请完整阅读 TGSticker-Codex.md 和 docs/HANDOFF.md，沿用已确认的技术方案。第四阶段已完成，请先评估第五阶段动画扩展的方案、依赖兼容性与风险，等我确认再开始开发。按需读取相关文件，复用现有构建目录，避免重复扫描和冗长日志。请使用简体中文。
+> 继续开发当前目录中的 TGSticker 项目。先完整阅读 TGSticker-Codex.md 和 docs/HANDOFF.md。第五阶段已完成 WebM 转 GIF 和指定帧 PNG，继续使用外部 FFmpeg，暂缓 TGS 转换。先核对 Git 状态并确认下一步范围。按需读取源码，复用构建目录，使用简体中文交流。

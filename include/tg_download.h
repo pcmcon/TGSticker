@@ -49,12 +49,14 @@ typedef struct {
 
 typedef struct {
     size_t saved, skipped, failed;
+    size_t retained; /* 未完成转换但已保留原件的项，计入 failed。 */
 } tg_summary;
 
 /* 以下指针仅在会话期间借用。进度回调在执行任务的线程上同步调用。 */
 typedef struct {
     const char *token, *proxy_user, *proxy_password;
     const char *format; /* NULL 时下载原件，本地转换使用 auto。 */
+    unsigned frame, size, fps; /* WebM 专用，0 表示首帧、原尺寸、源时序。 */
     bool (*cancelled)(void *context);
     void (*progress)(void *context, size_t number, const char *filename, tg_result result);
     void *context;

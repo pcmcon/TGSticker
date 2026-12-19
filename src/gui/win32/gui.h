@@ -12,6 +12,9 @@ enum {
     ID_PROXY_LABEL, ID_MODE, ID_ADDRESS, ID_USER, ID_PASSWORD, ID_PROXY_HINT,
     ID_TITLE, ID_COUNT, ID_ALL, ID_REVERSE, ID_NONE, ID_GRID,
     ID_FORMAT_LABEL, ID_FORMAT, ID_KEEP, ID_CONFLICT_LABEL, ID_CONFLICT,
+#ifdef TG_ENABLE_ANIMATION
+    ID_VIDEO_LABEL, ID_VIDEO_SIZE, ID_VIDEO_FPS, ID_VIDEO_FRAME,
+#endif
     ID_DIR_LABEL, ID_OUTPUT, ID_BROWSE, ID_PROGRESS, ID_DOWNLOAD, ID_CANCEL,
     ID_STATUS, ID_END
 };
@@ -29,6 +32,7 @@ typedef struct {
     tg_config config;
     char token[257], user[512], password[512];
     const char *format;
+    unsigned size, fps, frame;
     tg_set_name name;
     tg_set parsed;
     const tg_set *source; /* 只读借用，线程退出前主窗口不替换列表。 */

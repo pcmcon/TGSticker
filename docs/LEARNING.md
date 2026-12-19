@@ -107,3 +107,20 @@ git status --short
 ```
 
 第一个测试直接调用静态库。第二个测试启动完整 CLI，核对退出码和输出流。可以先预测输入 `5,2-4,2,3` 对应的五个布尔值，再到测试源码中核对。
+
+## 从 WebM 到 GIF
+
+在启用动画的构建中，用仓库里的小样本走一遍离线转换。
+
+```powershell
+.\build-animation\tgsticker.exe convert .\tests\alpha.webm --format gif --size 32 --fps 10 --output .\build-animation\demo --on-conflict overwrite
+.\build-animation\tgsticker.exe convert .\tests\alpha.webm --format png --frame 5 --output .\build-animation\demo --on-conflict overwrite
+```
+
+1. [main.c](../src/cli/main.c) 的 `execute()` 把三个整数放进 `tg_options`。0 表示没有指定。GUI 则在主线程复制控件值，由 [worker.c](../src/gui/win32/worker.c) 在工作线程构造同样的选项。
+2. [convert.c](../src/core/convert.c) 的 `tg_format()` 先解析 auto。下载和离线入口都把原始字节借给 `tg_encode()`。静态图片仍走 libwebp 和 libpng，只有启用动画时才编译 WebM 分支。
+3. [webm.c](../src/core/webm.c) 将用户帧号减一，得到 FFmpeg 滤镜使用的编号。GIF 分支在缩放后拆成两路，一路为当前帧生成调色板，另一路应用它。每帧独立选色能减少缓存，颜色在帧间也可能有轻微变化。
+4. [process.c](../src/platform/process.c) 将两个临时文件接到子进程标准输入和输出。FFmpeg 只见到 pipe:0 和 pipe:1。父进程定期检查取消标记，等子进程退出再读取输出，关闭文件后系统回收临时数据。Windows 用指定的程序路径和受限句柄列表，POSIX 用 posix_spawnp。子进程只收到最小环境。
+5. 编码成功后，调用方拥有输出缓冲区。它用 `tg_write_output()` 按重名策略安全落盘，再用 free 释放内存。转换失败时 [download.c](../src/core/download.c) 尝试保留原件，取消则直接清理。保留原件仍计入转换失败。
+
+[webm.py](../tests/webm.py) 检查 64×32 的五帧透明样本。每一帧左边的透明像素分别为 16、20、24、28、32 个。缩小并加倍帧率后应得到 32×16、10 帧、1 秒的循环 GIF。试着把 PNG 帧号改成 6，确认错误不会覆盖旧文件。

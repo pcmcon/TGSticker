@@ -140,8 +140,9 @@ const char *tg_validate_formats(const tg_config *c)
     if (strcmp(c->static_format, "png") && strcmp(c->static_format, "original")) {
         return "静态格式应为 png 或 original。";
     }
-    if (strcmp(c->animated_format, "gif") && strcmp(c->animated_format, "original")) {
-        return "动画格式应为 gif 或 original。";
+    if (strcmp(c->animated_format, "gif") && strcmp(c->animated_format, "png") &&
+        strcmp(c->animated_format, "original")) {
+        return "动画格式应为 gif、png 或 original。";
     }
     return NULL;
 }

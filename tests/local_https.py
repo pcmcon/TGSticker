@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import socketserver
 import ssl
@@ -243,7 +244,7 @@ def exercise():
     assert png.with_suffix(".webp").exists()
     assert png.read_bytes() == original_png and not list(work.rglob("*.part"))
     mixed = work / "mixed" / "_CON"
-    assert "动画组件" in run(7, *download, "--format", "auto", "--output", "mixed")
+    assert "TGS" in run(7, *download, "--format", "auto", "--output", "mixed")
     assert (mixed / "001.png").read_bytes() == original_png
     assert (mixed / "001.webp").read_bytes() == samples[0]
     assert (mixed / "002.tgs").read_bytes() == samples[1]
@@ -259,6 +260,17 @@ def exercise():
     assert (configured / "001.png").read_bytes() == original_png
     assert not (configured / "001.webp").exists()
     assert (configured / "003.webm").read_bytes() == samples[2]
+    if os.getenv("TG_TEST_MEDIA"):
+        samples[2] = Path(__file__).with_name("alpha.webm").read_bytes()
+        video = [*download, "--select", "3", "--format", "gif", "--no-keep-original"]
+        assert "FFmpeg" in run(8, *video, "--output", "missing", env={"PATH": ""})
+        assert (work / "missing/_CON/003.webm").read_bytes() == samples[2]
+        run(0, *video, "--output", "video")
+        result = work / "video/_CON/003.gif"
+        assert result.read_bytes().startswith(b"GIF89a") and not result.with_suffix(".webm").exists()
+        run(0, *video, "--output", "video")
+        assert trace == ["CONNECT", "getStickerSet"]
+
 
 
 def make_certificate(cert, key):
@@ -275,7 +287,11 @@ with tempfile.TemporaryDirectory() as tmp:
     proxy_url = "http://127.0.0.1:" + str(proxy.server_address[1])
     try:
         if sys.argv[3:] == ["gui"]:
-            run(0, "integration", mode="gui", env={"TG_PROXY_PASSWORD": password})
+            env = {"TG_PROXY_PASSWORD": password, "PATH": ""}
+            if os.getenv("TG_TEST_MEDIA"):
+                samples[2] = Path(__file__).with_name("alpha.webm").read_bytes()
+                env["TG_TEST_FFMPEG_DIR"] = str(Path(shutil.which("ffmpeg")).parent)
+            run(0, "integration", mode="gui", env=env)
             assert "direct" not in trace and "getMe" in trace
             assert "preview_webp" in trace and "preview_jpg" in trace
             assert "1" in trace and "2" not in trace and "3" in trace
@@ -283,6 +299,9 @@ with tempfile.TemporaryDirectory() as tmp:
             assert (folder / "001.png").read_bytes().startswith(b"\x89PNG")
             assert (folder / "003.webm").read_bytes() == samples[2]
             assert not (folder / "002.tgs").exists()
+            if os.getenv("TG_TEST_MEDIA"):
+                gif = (folder / "003.gif").read_bytes()
+                assert gif.startswith(b"GIF89a\x20\x00\x10\x00")
             assert not list(work.rglob("*.part"))
         else:
             exercise()

@@ -14,8 +14,13 @@ static bool stopping(const tg_options *options)
 
 const char *tg_format(const tg_config *config, const char *request, tg_media type)
 {
-    if (strcmp(request, "auto") != 0) return request;
-    return type == TG_STATIC ? config->static_format : config->animated_format;
+    const char *format = request;
+    if (!strcmp(request, "auto"))
+        format = type == TG_STATIC ? config->static_format : config->animated_format;
+    /* 扩展名参与拼接路径，公共接口的调用者也只能使用固定格式。 */
+    if (!strcmp(format, "original") || !strcmp(format, "png") || !strcmp(format, "gif"))
+        return format;
+    return NULL;
 }
 
 bool tg_output_exists(const char *base, const char *ext)
@@ -54,6 +59,25 @@ tg_result tg_write_output(const char *base, const char *ext, const tg_bytes *byt
     return (tg_result){TG_FILE, "保存失败，请检查目标路径、权限及可用空间。"};
 }
 
+tg_result tg_encode(tg_media type, const char *format, const tg_bytes *source,
+                    const tg_options *options, tg_bytes *output)
+{
+    if (type == TG_STATIC && !strcmp(format, "png")) {
+        if (options->frame > 1)
+            return (tg_result){TG_FILE, "静态贴纸只有一帧。"};
+        return tg_webp_to_png(source->data, source->length, output);
+    }
+    if (type == TG_VIDEO && (!strcmp(format, "gif") || !strcmp(format, "png"))) {
+#ifdef TG_ENABLE_ANIMATION
+        return tg_webm(source, !strcmp(format, "gif"), options, output);
+#else
+        return (tg_result){TG_UNAVAILABLE, "本版本未启用 WebM 动画组件。"};
+#endif
+    }
+    return (tg_result){TG_UNAVAILABLE, type == TG_ANIMATED ?
+        "暂不支持 TGS 转换，请保留原件。" : "静态贴纸仅支持 PNG 和原件。"};
+}
+
 static tg_result read_source(const char *path, tg_bytes *source)
 {
     FILE *file = tg_read_file(path);
@@ -88,10 +112,8 @@ static tg_result convert_file(const batch *job, const char *path, const char *na
 {
     const tg_options *options = job->options;
     const char *format = tg_format(job->config, options->format ? options->format : "auto", type);
+    if (!format) return (tg_result){TG_INVALID, "输出格式无效。"};
     if (!strcmp(format, "original")) return skipped;
-    if (type != TG_STATIC || strcmp(format, "png")) {
-        return (tg_result){TG_UNAVAILABLE, "缺少动画组件，源文件已保留。"};
-    }
 
     /* 只替换最后的扩展名。没有指定输出目录时沿用源文件所在目录。 */
     char base[4608];
@@ -101,20 +123,20 @@ static tg_result convert_file(const batch *job, const char *path, const char *na
         ? snprintf(base, sizeof(base), "%s/%.*s", job->output_dir, (int)(dot - name), name)
         : snprintf(base, sizeof(base), "%.*s", (int)(dot - path), path);
     if (n <= 0 || (size_t)n >= sizeof(base)) return (tg_result){TG_FILE, "输出路径过长。"};
-    if (job->config->conflict == TG_SKIP && tg_output_exists(base, "png")) return skipped;
+    if (job->config->conflict == TG_SKIP && tg_output_exists(base, format)) return skipped;
 
-    tg_bytes source, png;
+    tg_bytes source, encoded = {0};
     tg_result result = read_source(path, &source);
     if (result.code) return result;
-    result = tg_webp_to_png(source.data, source.length, &png);
+    result = tg_encode(type, format, &source, options, &encoded);
     free(source.data);
     if (result.code) return result;
     if (job->output_dir && !tg_make_directory(job->output_dir)) {
         result = (tg_result){TG_FILE, "无法创建输出目录。"};
     } else {
-        result = tg_write_output(base, "png", &png, job->config->conflict, options, written);
+        result = tg_write_output(base, format, &encoded, job->config->conflict, options, written);
     }
-    free(png.data);
+    free(encoded.data);
     return result;
 }
 

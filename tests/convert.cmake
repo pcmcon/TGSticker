@@ -54,7 +54,7 @@ if(NOT previous STREQUAL "keep" OR NOT batch STREQUAL hash OR NOT after STREQUAL
     message(FATAL_ERROR "Batch conversion or cleanup failed")
 endif()
 file(WRITE "${root}/sample.tgs" "animation")
-convert(8 "动画组件" sample.tgs --format png --frame 1)
+convert(8 "TGS" sample.tgs --format png --frame 1)
 file(MAKE_DIRECTORY "${root}/empty")
 convert(6 "未找到" empty)
 file(WRITE "${root}/blocked" "not a directory")

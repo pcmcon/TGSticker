@@ -148,7 +148,20 @@ static const wchar_t *prepare(gui_state *s, gui_job *job)
         job->config.keep_original = IsDlgButtonChecked(w, ID_KEEP) == BST_CHECKED;
         job->config.conflict = (tg_conflict)SendDlgItemMessageW(w, ID_CONFLICT, CB_GETCURSEL, 0, 0);
         LRESULT index = SendDlgItemMessageW(w, ID_FORMAT, CB_GETCURSEL, 0, 0);
-        job->format = index == 1 ? "png" : index == 2 ? "auto" : "original";
+        job->format = index == 1 ? "png" : index == 2 ? "auto" : index == 3 ? "gif" : "original";
+#ifdef TG_ENABLE_ANIMATION
+        unsigned *fields[] = {&job->size, &job->fps, &job->frame};
+        const unsigned limits[] = {1024, 60, 300};
+        for (int i = 0; i < 3; ++i) {
+            HWND box = GetDlgItem(w, ID_VIDEO_SIZE + i);
+            if (!IsWindowEnabled(box) || !GetWindowTextLengthW(box)) continue;
+            BOOL valid;
+            unsigned value = GetDlgItemInt(w, ID_VIDEO_SIZE + i, &valid, FALSE);
+            if (!valid || !value || value > limits[i])
+                return L"WebM 最长边 1–1024，帧率 1–60，帧号 1–300。留空使用默认值。";
+            *fields[i] = value;
+        }
+#endif
     }
     return NULL;
 }
@@ -215,9 +228,9 @@ static void describe_result(gui_state *s, const gui_job *job)
                  s->set.count > PREVIEW_LIMIT ? L"仅预览前 200 张。" : L"",
                  *reason ? reason : L"点击贴纸可切换勾选。");
     } else if (job->kind == JOB_DOWNLOAD && job->completed) {
-        swprintf(text, 640, L"已保存 %u，跳过 %u，失败 %u。%ls",
+        swprintf(text, 640, L"已保存 %u，跳过 %u，失败 %u。%ls%ls",
                  (unsigned)job->summary.saved, (unsigned)job->summary.skipped,
-                 (unsigned)job->summary.failed, reason);
+                 (unsigned)job->summary.failed, job->summary.retained ? L"已保留原件。" : L"", reason);
     } else {
         status_utf8(s, job->result.message);
         return;

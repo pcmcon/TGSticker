@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TGSticker VERSION 0.4.0 LANGUAGES C)
+project(TGSticker VERSION 0.5.0 LANGUAGES C)
 
 option(TG_BUILD_GUI "Build the Win32 GUI" OFF)
 option(TG_ENABLE_ANIMATION "Enable animation conversion" OFF)
@@ -7,9 +7,6 @@ include(CTest)
 
 if(TG_BUILD_GUI AND NOT WIN32)
     message(FATAL_ERROR "TG_BUILD_GUI requires Windows. Build the CLI with TG_BUILD_GUI=OFF.")
-endif()
-if(TG_ENABLE_ANIMATION)
-    message(FATAL_ERROR "TG_ENABLE_ANIMATION is planned for stage 5")
 endif()
 
 set(CMAKE_C_STANDARD 17)
@@ -36,6 +33,10 @@ find_library(WEBP_LIBRARY NAMES webpdecoder webp REQUIRED)
 add_library(sticker_core STATIC src/core/link.c src/core/selection.c
     src/core/config.c src/core/http.c src/core/telegram.c src/core/download.c
     src/core/convert.c src/core/png.c src/platform/files.c)
+if(TG_ENABLE_ANIMATION)
+    target_sources(sticker_core PRIVATE src/core/webm.c src/platform/process.c)
+    target_compile_definitions(sticker_core PUBLIC TG_ENABLE_ANIMATION=1)
+endif()
 target_include_directories(sticker_core PUBLIC include)
 target_include_directories(sticker_core PRIVATE "${CJSON_INCLUDE_DIR}" "${WEBP_INCLUDE_DIR}")
 target_link_libraries(sticker_core PRIVATE CURL::libcurl "${CJSON_LIBRARY}" PNG::PNG "${WEBP_LIBRARY}")

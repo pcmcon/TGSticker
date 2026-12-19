@@ -18,6 +18,12 @@ static void write_text(bool error, const char *text)
 #endif
 }
 
+#ifdef TG_ENABLE_ANIMATION
+#define MEDIA_FORMATS "auto|png|gif"
+#else
+#define MEDIA_FORMATS "auto|png"
+#endif
+
 static void show_help(cli_command command)
 {
     switch (command) {
@@ -32,7 +38,7 @@ static void show_help(cli_command command)
             "使用 tgsticker <命令> --help 查看选项。\n"
             "支持下载原件与透明 PNG。convert 完全离线，list 和 download 需要 TG_BOT_TOKEN。\n"
             "退出码: 0 成功，1 内部错误，2 参数，3 网络，4 认证，5 API，\n"
-            "        6 文件，7 部分失败，8 功能未实现，130 取消。\n");
+            "        6 文件，7 部分失败，8 功能或组件不可用，130 取消。\n");
         return;
     case CMD_CHECK:
         write_text(false, "用法: tgsticker check [网络选项]\n");
@@ -44,21 +50,27 @@ static void show_help(cli_command command)
         write_text(false,
             "用法: tgsticker download <包名或链接> [选项]\n"
             "  --select 1,3-5    从 1 开始，默认整包，重复编号只选一次\n"
-            "  --format original|auto|png  默认 original\n"
+            "  --format original|" MEDIA_FORMATS "  默认 original\n"
             "  --keep-original / --no-keep-original  转换后是否保留原件，默认保留\n"
             "  --output <目录>   默认 ./stickers\n");
         break;
     case CMD_CONVERT:
         write_text(false,
             "用法: tgsticker convert <文件或目录> [选项]\n"
-            "  --format auto|png  默认 auto，静态 WebP 转透明 PNG，保留源文件\n"
+            "  --format " MEDIA_FORMATS "  默认 auto，静态 WebP 转透明 PNG，保留源文件\n"
             "  --output <目录>    默认保存在源文件旁，目录只读取一层\n");
         break;
     }
     if (command == CMD_DOWNLOAD || command == CMD_CONVERT) {
         write_text(false,
             "  --on-conflict skip|overwrite|rename  默认 skip\n"
-            "保留原始尺寸。GIF、动画提帧、缩放和帧率调整尚未实现。\n");
+            "静态 WebP 保留原始尺寸。TGS 仅支持原件。\n");
+#ifdef TG_ENABLE_ANIMATION
+        write_text(false,
+            "  WebM 需要外部 FFmpeg。--format gif 输出循环动画，png 默认提取首帧。\n"
+            "  --frame 1..300（仅 png）  --size 1..1024（最长边）  --fps 1..60（GIF）\n"
+            "  默认保持源尺寸和时序。\n");
+#endif
     }
     if (command != CMD_CONVERT) {
         write_text(false,
@@ -96,7 +108,11 @@ static bool cancelled(void *context)
 
 static void progress(void *context, size_t number, const char *filename, tg_result result)
 {
-    (void)context;
+    const char **reported = context;
+    if (result.code == TG_UNAVAILABLE) {
+        if (*reported == result.message) return;
+        *reported = result.message;
+    }
     char line[1280];
     char safe_name[1024] = {0};
     if (filename) {
@@ -173,11 +189,18 @@ static void show_summary(const tg_summary *summary)
     snprintf(line, sizeof(line), "已保存 %zu，跳过 %zu，失败 %zu\n",
              summary->saved, summary->skipped, summary->failed);
     write_text(false, line);
+    if (summary->retained) {
+        snprintf(line, sizeof(line), "未完成转换的项目中，已保留原件 %zu。\n", summary->retained);
+        write_text(false, line);
+    }
 }
 
 static tg_result execute(const cli_args *args, const tg_set_name *name, const tg_config *config)
 {
+    const char *reported = NULL;
     tg_options options = {
+        .context = &reported,
+        .frame = args->frame, .size = args->size, .fps = args->fps,
         .format = args->format, .cancelled = cancelled, .progress = progress
     };
     /* 本地转换在读取环境凭据和创建网络会话之前就完成。 */
@@ -206,6 +229,8 @@ static tg_result execute(const cli_args *args, const tg_set_name *name, const tg
             tg_summary summary;
             result = tg_download(session, &set, args->selection, &summary);
             if (result.code != TG_INVALID) show_summary(&summary);
+            if (summary.failed && result.code != TG_PARTIAL && result.code != TG_CANCELLED)
+                result.message = NULL;
         }
         tg_free_set(&set);
     }
@@ -239,10 +264,19 @@ int run_cli(int argc, char **argv)
             return invalid("无效的编号选择，请使用 1,3-5 这样的正整数或范围。");
         }
     }
+#ifdef TG_ENABLE_ANIMATION
+    if (args.frame > 300 || args.fps > 60 || args.size > 1024)
+        return invalid("WebM 帧号上限 300，帧率上限 60，最长边上限 1024。");
+    const char *format = args.format ? args.format : args.command == CMD_DOWNLOAD ? "original" : "auto";
+    if ((args.fps && !strcmp(format, "png")) ||
+        ((args.size || args.fps) && !strcmp(format, "original")))
+        return invalid("输出格式与 --fps 或 --size 冲突。");
+#else
     if (args.fps || args.size || args.frame > 1) {
         write_text(true, "动画提帧、帧率调整和缩放尚未实现。\n");
         return CLI_UNAVAILABLE;
     }
+#endif
     tg_config config;
     error = load_config(&config, &args);
     if (error) return invalid(error);

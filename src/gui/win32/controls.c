@@ -1,6 +1,7 @@
 #include "gui.h"
 
 #include <stdio.h>
+#include <string.h>
 
 void from_utf8(const char *text, wchar_t *out, int capacity)
 {
@@ -64,6 +65,13 @@ bool create_controls(gui_state *s)
     ListView_SetTextBkColor(grid, CLR_NONE);
     control(w, ID_FORMAT_LABEL, WC_STATICW, L"输出格式", SS_CENTERIMAGE);
     combo(w, ID_FORMAT, L"原件", L"透明 PNG", L"自动");
+#ifdef TG_ENABLE_ANIMATION
+    SendDlgItemMessageW(w, ID_FORMAT, CB_ADDSTRING, 0, (LPARAM)L"动态 GIF");
+    control(w, ID_VIDEO_LABEL, WC_STATICW, L"WebM", SS_CENTERIMAGE);
+    control(w, ID_VIDEO_SIZE, WC_EDITW, L"最长边（1–1024）", ES_NUMBER);
+    control(w, ID_VIDEO_FPS, WC_EDITW, L"GIF 帧率（1–60）", ES_NUMBER);
+    control(w, ID_VIDEO_FRAME, WC_EDITW, L"PNG 帧号（1–300）", ES_NUMBER);
+#endif
     control(w, ID_KEEP, WC_BUTTONW, L"保留原件", BS_AUTOCHECKBOX);
     control(w, ID_CONFLICT_LABEL, WC_STATICW, L"同名文件", SS_CENTERIMAGE);
     combo(w, ID_CONFLICT, L"跳过", L"覆盖", L"自动重命名");
@@ -137,6 +145,9 @@ void layout(gui_state *s)
     place(s, ID_REVERSE, right - 124, y, 58, 26);
     place(s, ID_NONE, right - 58, y, 58, 26);
     y += 33;
+#ifdef TG_ENABLE_ANIMATION
+    height -= 34;
+#endif
     place(s, ID_GRID, 16, y, right - 16, height - y - 165);
     y = height - 153;
     place(s, ID_FORMAT_LABEL, 16, y, 78, 27);
@@ -145,6 +156,14 @@ void layout(gui_state *s)
     place(s, ID_CONFLICT_LABEL, right - 220, y, 74, 26);
     place(s, ID_CONFLICT, right - 144, y + 1, 144, 120);
     y += 36;
+#ifdef TG_ENABLE_ANIMATION
+    place(s, ID_VIDEO_LABEL, 16, y, 78, 27);
+    int field = (right - left - 16) / 3;
+    place(s, ID_VIDEO_SIZE, left, y, field, 25);
+    place(s, ID_VIDEO_FPS, left + field + 8, y, field, 25);
+    place(s, ID_VIDEO_FRAME, left + 2 * field + 16, y, field, 25);
+    y += 34;
+#endif
     place(s, ID_DIR_LABEL, 16, y, 78, 26);
     place(s, ID_OUTPUT, left, y + 1, right - left - 104, 25);
     place(s, ID_BROWSE, right - 96, y, 96, 28);
@@ -162,6 +181,9 @@ void update_controls(gui_state *s)
     bool idle = !s->job;
     bool manual = SendDlgItemMessageW(w, ID_MODE, CB_GETCURSEL, 0, 0) == TG_MANUAL;
     proxy_fields(s);
+#ifdef TG_ENABLE_ANIMATION
+    LRESULT format = SendDlgItemMessageW(w, ID_FORMAT, CB_GETCURSEL, 0, 0);
+#endif
     for (int id = ID_LINK; id <= ID_BROWSE; ++id) {
         bool enabled = idle;
         if (id == ID_SETTINGS || id == ID_TITLE || id == ID_COUNT || id == ID_PROXY_HINT) enabled = true;
@@ -169,6 +191,12 @@ void update_controls(gui_state *s)
         if (id == ID_GRID || (id >= ID_ALL && id <= ID_NONE)) {
             enabled = (id == ID_GRID || s->set.count) && (idle || s->job->kind == JOB_PARSE);
         }
+#ifdef TG_ENABLE_ANIMATION
+        if (id == ID_VIDEO_SIZE) enabled = idle && format > 0;
+        if (id == ID_VIDEO_FPS) enabled = idle && (format == 3 ||
+            (format == 2 && !strcmp(s->config.animated_format, "gif")));
+        if (id == ID_VIDEO_FRAME) enabled = idle && format == 1;
+#endif
         if (id == ID_KEEP) enabled = idle && SendDlgItemMessageW(w, ID_FORMAT, CB_GETCURSEL, 0, 0) > 0;
         EnableWindow(GetDlgItem(w, id), enabled);
     }

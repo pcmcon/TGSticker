@@ -39,20 +39,20 @@ static tg_result save_one(tg_session *s, const tg_sticker *item, const char *dir
     const tg_options *options = &s->options;
     const char *ext = item->media == TG_VIDEO ? "webm" : item->media == TG_ANIMATED ? "tgs" : "webp";
     const char *format = tg_format(config, options->format ? options->format : "original", item->media);
+    if (!format) return (tg_result){TG_INVALID, "输出格式无效。"};
     bool original = !strcmp(format, "original");
-    bool png = !strcmp(format, "png") && item->media == TG_STATIC;
-    bool keep = !png || config->keep_original;
+    bool keep = original || config->keep_original;
     char base[4480];
     snprintf(base, sizeof(base), "%s/%03zu", dir, number);
 
     bool need_raw = keep && !(config->conflict == TG_SKIP && tg_output_exists(base, ext));
-    bool need_png = png && !(config->conflict == TG_SKIP && tg_output_exists(base, "png"));
-    bool saved_raw = false, saved_png = false;
+    bool need_encoded = !original && !(config->conflict == TG_SKIP && tg_output_exists(base, format));
+    bool saved_raw = false, saved_encoded = false;
     tg_buffer body = {0};
     tg_bytes encoded = {0};
     tg_result result = {TG_OK, NULL};
     if (tg_cancelled(s)) return (tg_result){TG_CANCELLED, "已取消。"};
-    if (need_raw || need_png) {
+    if (need_raw || need_encoded) {
         result = tg_fetch(s, item->file_id, &body);
         if (result.code) return result;
         if (!matches(&body, item->media)) {
@@ -62,13 +62,14 @@ static tg_result save_one(tg_session *s, const tg_sticker *item, const char *dir
     }
 
     tg_bytes raw = {body.data, body.length};
-    if (need_png) {
-        result = tg_webp_to_png(raw.data, raw.length, &encoded);
+    if (need_encoded) {
+        result = tg_encode(item->media, format, &raw, options, &encoded);
+        if (result.code == TG_CANCELLED) goto done;
         if (result.code) {
             /* 解码失败时尽量留存原件，但不能拿坏数据替换已有成品。 */
             tg_result backup = tg_write_output(base, ext, &raw, TG_SKIP, options, &saved_raw);
             if (backup.code) result = backup;
-            else result.message = saved_raw ? "转换失败，已保存原件。" : "转换失败，已有原件未改动。";
+            else ++summary->retained;
             goto done;
         }
     }
@@ -76,15 +77,14 @@ static tg_result save_one(tg_session *s, const tg_sticker *item, const char *dir
         result = tg_write_output(base, ext, &raw, config->conflict, options, &saved_raw);
         if (result.code) goto done;
     }
-    if (need_png) {
-        result = tg_write_output(base, "png", &encoded, config->conflict, options, &saved_png);
+    if (need_encoded) {
+        result = tg_write_output(base, format, &encoded, config->conflict, options, &saved_encoded);
         if (result.code) goto done;
     }
-    if (!original && !png) {
-        result = (tg_result){TG_UNAVAILABLE, "缺少动画组件，已保留原件，未完成转换。"};
-    } else if (saved_raw || saved_png) {
+    if (saved_raw || saved_encoded) {
         ++summary->saved;
-        result.message = saved_png ? "已保存 PNG" : "已保存原件";
+        result.message = !saved_encoded ? "已保存原件" :
+                         !strcmp(format, "gif") ? "已保存 GIF" : "已保存 PNG";
     } else {
         ++summary->skipped;
         result.message = "已跳过";
@@ -130,7 +130,7 @@ tg_result tg_download(tg_session *s, const tg_set *set, const char *selection, t
         }
     }
     if (summary->failed && (summary->saved || summary->skipped)) {
-        result = (tg_result){TG_PARTIAL, "部分贴纸未能保存。"};
+        result = (tg_result){TG_PARTIAL, "部分贴纸未完成下载或转换。"};
     }
 done:
     free(selected);
