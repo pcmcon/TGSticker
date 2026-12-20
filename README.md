@@ -1,4 +1,4 @@
-# TGSticker 0.5.0
+# TGSticker 0.5.0-dev
 
 TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两者共用同一个 C17 核心库，支持网络诊断、贴纸列表、原件下载、静态 WebP 转透明 PNG 和可选的 WebM 转换。离线批处理请使用命令行。
 
@@ -29,7 +29,7 @@ TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两�
 
 ### WebM 转 GIF 和 PNG
 
-v0.5.0 Windows 便携包已启用 WebM 转换，包内不含 FFmpeg。使用带 libvpx-vp9、palettegen、paletteuse、GIF 和 PNG 编码器的 FFmpeg，已验证 8.1 Full Build。Windows 优先使用程序目录的 `ffmpeg.exe`，其次查找 PATH 中的本地绝对路径。Linux 和 macOS 使用 PATH。请仅使用可信的程序目录和 FFmpeg 来源。更改系统 PATH 后重新打开终端或 GUI。运行时无需 FFprobe。
+v0.5.0-dev Windows 便携包已启用 WebM 转换，包内不含 FFmpeg。使用带 libvpx-vp9、palettegen、paletteuse、GIF 和 PNG 编码器的 FFmpeg，已验证 8.1 Full Build。Windows 优先使用程序目录的 `ffmpeg.exe`，其次查找 PATH 中的本地绝对路径。Linux 和 macOS 使用 PATH。请仅使用可信的程序目录和 FFmpeg 来源。更改系统 PATH 后重新打开终端或 GUI。运行时无需 FFprobe。
 
 ```powershell
 .\tgsticker.exe convert ".\样本.webm" --format gif
@@ -153,7 +153,7 @@ cmake --install build-gui-release --prefix dist/TGSticker --strip
 cmake -S . -B build-animation -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON
 cmake --build build-animation
 ctest --test-dir build-animation --output-on-failure
-cmake --install build-animation --prefix dist/TGSticker-0.5.0-win64 --strip
+cmake --install build-animation --prefix dist/TGSticker-0.5.0-dev-win64 --strip
 ```
 
 两个开关相互独立。无桌面环境使用 `-DTG_BUILD_GUI=OFF`。构建无需 FFmpeg。可选的 `-DTG_TEST_MEDIA=ON` 添加真实媒体验收，需要 Python 3.9+、FFmpeg 和 FFprobe。与 GUI、TG_TEST_HTTPS 一起启用时共 54 项测试。

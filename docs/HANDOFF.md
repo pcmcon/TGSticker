@@ -1,6 +1,6 @@
 # TGSticker 开发交接
 
-**当前基线为 v0.5.0，已完成第五阶段中经用户确认的 WebM 范围。**
+**当前基线为 v0.5.0-dev，已完成第五阶段中经用户确认的 WebM 范围。**
 
 新会话先完整阅读 [开发任务书](../TGSticker-Codex.md) 和本文，使用简体中文交流。用户已明确暂缓 TGS 转换，FFmpeg 使用外部程序，缺失时由 CLI 和 GUI 提示。未引入 rlottie，未捆绑媒体程序。使用说明见 [README](../README.md)，源码路线见 [LEARNING](LEARNING.md)。
 
@@ -15,9 +15,9 @@
 | 3 | `e626f67` | 静态 WebP 转透明 PNG、离线批处理、重名及失败保护 |
 | 4 | `cdaa379` | Win32 中文界面、缩略图、多选、网络设置、后台任务与取消 |
 
-第五阶段便携目录为 `dist/TGSticker-0.5.0-win64/`，压缩包为同名 ZIP。CLI 1,562,638 字节，GUI 1,663,502 字节，ZIP 1,597,536 字节。已核对导入表仅有 Windows 系统库和 UCRT。包中无 FFmpeg、FFprobe 和测试程序。
+第五阶段便携目录为 `dist/TGSticker-0.5.0-dev-win64/`，压缩包为同名 ZIP。CLI 1,562,638 字节，GUI 1,663,502 字节，ZIP 1,597,536 字节。已核对导入表仅有 Windows 系统库和 UCRT。包中无 FFmpeg、FFprobe 和测试程序。
 
-第四阶段便携目录是 `dist/TGSticker/`。使用 `--strip` 安装后，CLI 为 1,553,422 字节，GUI 为 1,653,774 字节。`dist/TGSticker-0.4.0-win64.zip` 为 1,586,923 字节，含两个程序、示例配置、README 和许可证。导入表仅含 Windows 系统库及 UCRT。构建目录、下载缓存和发布包均被 Git 忽略，换机后需要重新构建。
+第四阶段便携目录是 `dist/TGSticker/`。使用 `--strip` 安装后，CLI 为 1,553,422 字节，GUI 为 1,653,774 字节。`dist/TGSticker-0.4.0-dev-win64.zip` 为 1,586,923 字节，含两个程序、示例配置、README 和许可证。导入表仅含 Windows 系统库及 UCRT。构建目录、下载缓存和发布包均被 Git 忽略，换机后需要重新构建。
 
 ## 2. 构建环境与复现
 
@@ -97,8 +97,8 @@ Windows 11 x64 延续原有 MinGW、静态依赖和 Ninja。新增独立目录�
 cmake -S . -B build-animation -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DBUILD_TESTING=ON -DTG_TEST_MEDIA=ON -DTG_TEST_HTTPS=ON '-DTG_OPENSSL=D:/runtime/git/ucrt64/bin/openssl.exe' '-DCMAKE_C_FLAGS=-Werror -fanalyzer'
 cmake --build build-animation -j 6
 ctest --test-dir build-animation -j 6 --output-on-failure
-cmake --install build-animation --prefix dist/TGSticker-0.5.0-win64 --strip
-python tests/webm.py dist/TGSticker-0.5.0-win64/tgsticker.exe
+cmake --install build-animation --prefix dist/TGSticker-0.5.0-dev-win64 --strip
+python tests/webm.py dist/TGSticker-0.5.0-dev-win64/tgsticker.exe
 ```
 
 - 动画版 54/54，关闭动画的 CLI 46/46，GUI Debug 和 Release 各 49/49。沙箱拦截回环连接时测试服务没有请求记录，在沙箱外用临时证书和模拟代理重跑通过。已对安装后的 CLI 重跑媒体测试。未使用真实 Telegram 账号，未实测其他操作系统或编译器。
