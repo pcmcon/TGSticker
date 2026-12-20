@@ -210,12 +210,19 @@ static int integration(gui_state *s)
     if (GetEnvironmentVariableW(L"TG_TEST_FFMPEG_DIR", value, 512)) {
         CHECK(SetEnvironmentVariableW(L"PATH", value));
         ListView_SetCheckState(GetDlgItem(w, ID_GRID), 0, FALSE);
+#ifdef TG_ENABLE_TGS
+        ListView_SetCheckState(GetDlgItem(w, ID_GRID), 1, TRUE);
+#endif
         choose(w, ID_FORMAT, 3);
         SetDlgItemTextW(w, ID_VIDEO_SIZE, L"32");
         SetDlgItemTextW(w, ID_VIDEO_FPS, L"10");
         click(w, ID_DOWNLOAD);
         CHECK(s->job && pump(s, 4000));
+#ifdef TG_ENABLE_TGS
+        CHECK(contains(w, L"已保存 2") && contains(w, L"失败 0"));
+#else
         CHECK(contains(w, L"已保存 1") && contains(w, L"失败 0"));
+#endif
     }
 #endif
     SetDlgItemTextW(w, ID_LINK, L"slow");

@@ -9,10 +9,17 @@ typedef struct {
 } tg_bytes;
 
 /* 成功时调用方用 free 释放 png->data，输入始终由调用方持有。 */
+tg_result tg_rgba_to_png(const unsigned char *rgba, unsigned width, unsigned height, tg_bytes *png);
 tg_result tg_webp_to_png(const unsigned char *data, size_t length, tg_bytes *png);
 tg_result tg_encode(tg_media type, const char *format, const tg_bytes *source,
                     const tg_options *options, tg_bytes *output);
 #ifdef TG_ENABLE_ANIMATION
+#define TG_GIF_PALETTE ",split[a][b];[a]palettegen=stats_mode=single:reserve_transparent=1[p];" \
+                       "[b][p]paletteuse=new=1:alpha_threshold=128"
+bool tg_complete_gif(const unsigned char *p, size_t size);
+#ifdef TG_ENABLE_TGS
+tg_result tg_tgs(const tg_bytes *source, bool gif, const tg_options *options, tg_bytes *output);
+#endif
 tg_result tg_webm(const tg_bytes *source, bool gif, const tg_options *options, tg_bytes *output);
 #endif
 const char *tg_format(const tg_config *config, const char *request, tg_media type);

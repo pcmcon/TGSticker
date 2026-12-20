@@ -28,6 +28,14 @@ tg_result tg_webp_to_png(const unsigned char *data, size_t length, tg_bytes *png
     unsigned char *rgba = WebPDecodeRGBA(data, length, NULL, NULL);
     if (!rgba) return (tg_result){TG_FILE, "WebP 解码失败，数据可能已截断。"};
 
+    tg_result result = tg_rgba_to_png(rgba, width, height, png);
+    WebPFree(rgba);
+    return result;
+}
+
+/* 借用调用者的非预乘 RGBA，像素内存仍归解码器或渲染调用方。 */
+tg_result tg_rgba_to_png(const unsigned char *rgba, unsigned width, unsigned height, tg_bytes *png)
+{
     png_image image = {0};
     image.version = PNG_IMAGE_VERSION;
     image.width = (png_uint_32)width;
@@ -39,7 +47,6 @@ tg_result tg_webp_to_png(const unsigned char *data, size_t length, tg_bytes *png
     bool success = output && png_image_write_to_memory(&image, output, &capacity,
                                                         0, rgba, 0, NULL);
     png_image_free(&image);
-    WebPFree(rgba);
     if (!success) {
         free(output);
         return (tg_result){TG_FILE, "无法生成 PNG。"};

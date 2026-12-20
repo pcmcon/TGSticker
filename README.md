@@ -1,6 +1,6 @@
-# TGSticker 0.5.0-dev
+# TGSticker 0.6.0-dev
 
-TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两者共用同一个 C17 核心库，支持网络诊断、贴纸列表、原件下载、静态 WebP 转透明 PNG 和可选的 WebM 转换。离线批处理请使用命令行。
+TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两者共用同一个 C17 核心库，支持网络诊断、贴纸列表、原件下载、静态 WebP 转透明 PNG 和可选的 WebM 和 TGS 转换。离线批处理请使用命令行。
 
 ## Windows 图形界面
 
@@ -9,7 +9,7 @@ TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两�
 1. 在顶部输入贴纸链接或短名称。展开「网络设置」后可载入 JSON 配置，也可以直接选择自动代理、手动 HTTP 或强制直连。手动模式将用户名、密码与代理地址分开填写。换地址后需要重新填写代理凭据。
 2. 点击「测试连接」检查网络、代理隧道和 TLS。留空 Bot Token 会跳过认证。要解析贴纸包，请在密码框输入自己的 Token。GUI 不从环境变量自动填入凭据，不保存密码或 Token，也不会将配置写回磁盘。
 3. 点击「解析」或在链接框按 Enter。列表默认全选，点击缩略图、编号或复选框可切换勾选，也可以用全选、反选和清空。下载以复选框为准。更改链接或 Token 后需重新解析。
-4. 选择格式、同名策略和保存目录，再点击「下载选中」。建议使用「浏览」指定绝对路径。下载后的子目录使用贴纸包短名称。静态贴纸可导出透明 PNG。启用动画时，WebM 可选「动态 GIF」或「透明 PNG」。最长边、帧率和帧号留空即可使用默认值。混合包建议选「自动」。
+4. 选择格式、同名策略和保存目录，再点击「下载选中」。建议使用「浏览」指定绝对路径。下载后的子目录使用贴纸包短名称。静态贴纸可导出透明 PNG。启用对应组件时，WebM 和 TGS 可选「动态 GIF」或「透明 PNG」。最长边、帧率和帧号留空即可使用默认值。混合包建议选「自动」。
 5. 加载预览时可以先勾选，点「取消」可停止预览并保留已解析的列表。下载期间取消会保留已提交的文件。任务运行中关闭窗口会先请求取消，等待后台任务释放资源再退出。
 
 为限制内存和代理流量，最多加载前 200 张的缩略图，单个预览文件限制 1 MiB，宽高均不超过 1024 像素。缺少预览的贴纸仍可按编号下载。遇到网络错误会暂停预览加载。缩略图只用于列表显示，不会替代原件。
@@ -27,20 +27,23 @@ TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两�
 
 静态 WebP 按原尺寸输出 8 位 RGBA，保留透明与半透明像素。单文件输入上限 20 MiB，宽高各不超过 4096 像素，总像素不超过 4,194,304。
 
-### WebM 转 GIF 和 PNG
+### WebM、TGS 转 GIF 和 PNG
 
-v0.5.0-dev Windows 便携包已启用 WebM 转换，包内不含 FFmpeg。使用带 libvpx-vp9、palettegen、paletteuse、GIF 和 PNG 编码器的 FFmpeg，已验证 8.1 Full Build。Windows 优先使用程序目录的 `ffmpeg.exe`，其次查找 PATH 中的本地绝对路径。Linux 和 macOS 使用 PATH。请仅使用可信的程序目录和 FFmpeg 来源。更改系统 PATH 后重新打开终端或 GUI。运行时无需 FFprobe。
+v0.6.0-dev Windows 便携包已启用 WebM 和 TGS 转换。请保留与主程序同目录的 `tg-render.exe`，这是内置的 TGS 渲染组件。TGS 提取 PNG 无需 FFmpeg。生成 GIF 和解码 WebM 需要另外安装 FFmpeg，包内不含 FFmpeg。使用带 libvpx-vp9、palettegen、paletteuse、GIF 和 PNG 编码器的 FFmpeg，已验证 8.1 Full Build。Windows 优先使用程序目录的 `ffmpeg.exe`，其次查找 PATH 中的本地绝对路径。Linux 和 macOS 使用 PATH。请仅使用可信的程序目录和 FFmpeg 来源。更改系统 PATH 后重新打开终端或 GUI。运行时无需 FFprobe。
 
 ```powershell
 .\tgsticker.exe convert ".\样本.webm" --format gif
 .\tgsticker.exe convert ".\样本.webm" --format gif --size 256 --fps 15 --output ".\缩小"
 .\tgsticker.exe convert ".\样本.webm" --format png --frame 5
+.\tgsticker.exe convert ".\样本.tgs" --format gif --size 512 --fps 30
+.\tgsticker.exe convert ".\样本.tgs" --format png --frame 1
 ```
 
-- 默认保留源时序和尺寸。WebM 的 `--size` 指定最长边（1–1024），按比例缩放。`--fps` 仅用于 GIF（1–60），`--frame` 仅用于显式 PNG（1–300，默认第 1 帧）。超出实际帧数会报错。
+- 默认保留源时序和尺寸。TGS 和 WebM 的 `--size` 指定最长边（1–1024），按比例缩放。`--fps` 仅用于 GIF（1–60），`--frame` 仅用于显式 PNG（1–300，默认第 1 帧）。超出实际帧数会报错。
+- TGS 仅处理 gzip 压缩的矢量动画。压缩文件最多 256 KiB，解压后最多 4 MiB，画布每边最多 1024 像素，帧率 1–60，最多 300 帧。外部图片和内嵌位图不受支持。部分非标准 Lottie 效果可能与 Telegram 显示不同。
 - 输入面向 VP9 WebM 贴纸，解码像素上限设为 1,048,576。每个 GIF 最多 300 帧，输出须小于 32 MiB，转换超时 60 秒。需要系统临时目录可写。
 - GIF 无限循环，每帧最多 256 色，透明度以 128 为阈值分为透明和不透明，帧延时精度为 10 毫秒，时长可能有舍入误差。要保留半透明像素请提取 PNG。
-- 缺少 FFmpeg 时 CLI 在标准错误中提示，GUI 在任务结束时显示安装提示。程序不会自动安装组件。TGS 和动态 WebP 暂仅支持保留原件。
+- 缺少 FFmpeg 时 CLI 在标准错误中提示，GUI 在任务结束时显示安装提示。程序不会自动安装组件。动态 WebP 暂仅支持保留原件。
 
 ## Windows 快速使用
 
@@ -75,8 +78,8 @@ try {
 | 格式 | 下载行为 |
 | --- | --- |
 | `original` | 默认原样保存，不做转换 |
-| `png` | 静态贴纸转 PNG，WebM 提取一帧，默认同时保存原件。仅保留 PNG 可用 `--no-keep-original` |
-| `gif` | WebM 转循环 GIF，静态 WebP、TGS 不支持此转换 |
+| `png` | 静态贴纸转 PNG，WebM 或 TGS 提取一帧，默认同时保存原件。仅保留 PNG 可用 `--no-keep-original` |
+| `gif` | WebM 或 TGS 转循环 GIF，静态 WebP 不支持此转换 |
 | `auto` | 按配置选择静态与动画格式，静态默认 png，动画默认 gif |
 
 下载时如果缺少所需组件或解码失败，即使指定了 `--no-keep-original` 也会保留原件，并将该项计为未完成。若想批量下载混合包并只转换静态贴纸，请将配置文件中的 `convert.animated_format` 设为 `original`，使用 `download example --format auto --config ./config.json`。
@@ -147,16 +150,19 @@ cmake --install build-gui-release --prefix dist/TGSticker --strip
 
 手工验收时可先在空 Token 下测试代理，再用自己的测试包尝试只勾选第 1、3 张、保存到含空格的中文目录、调整窗口大小和跨屏移动。若要完全离线，请使用下方的模拟服务测试。
 
-### 启用 WebM 转换
+### 启用 WebM 和 TGS 转换
 
 ```powershell
-cmake -S . -B build-animation -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON
-cmake --build build-animation
-ctest --test-dir build-animation --output-on-failure
-cmake --install build-animation --prefix dist/TGSticker-0.5.0-dev-win64 --strip
+cmake -P cmake/rlottie.cmake
+cmake -S . -B build-tgs -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DTG_ENABLE_TGS=ON
+cmake --build build-tgs
+ctest --test-dir build-tgs --output-on-failure
+cmake --install build-tgs --prefix dist/TGSticker-0.6.0-dev-win64 --strip
 ```
 
-两个开关相互独立。无桌面环境使用 `-DTG_BUILD_GUI=OFF`。构建无需 FFmpeg。可选的 `-DTG_TEST_MEDIA=ON` 添加真实媒体验收，需要 Python 3.9+、FFmpeg 和 FFprobe。与 GUI、TG_TEST_HTTPS 一起启用时共 54 项测试。
+只需 WebM 时跳过第一条命令并设置 `-DTG_ENABLE_TGS=OFF`。启用 TGS 时需要开启动画并准备同一工具链的 C++ 编译器。依赖脚本从 [Samsung/rlottie](https://github.com/Samsung/rlottie) 获取固定提交，校验 SHA-256，关闭模块、线程和缓存，移除图片加载代码。静态库安装在 `build-deps/rlottie-prefix/`，只链接到独立渲染器。随包许可见 `licenses/rlottie/`。离线构建可将脚本指定的源码压缩包预先放在 `build-deps/` 下。
+
+GUI 开关独立。无桌面环境使用 `-DTG_BUILD_GUI=OFF`。构建无需 FFmpeg。可选的 `-DTG_TEST_MEDIA=ON` 添加真实媒体验收，需要 Python 3.9+、FFmpeg 和 FFprobe。与 GUI、TG_TEST_HTTPS 一起启用时 WebM 版有 54 项测试，同时启用 TGS 时有 57 项。
 
 ### Linux 和 macOS
 

@@ -158,7 +158,7 @@ static const wchar_t *prepare(gui_state *s, gui_job *job)
             BOOL valid;
             unsigned value = GetDlgItemInt(w, ID_VIDEO_SIZE + i, &valid, FALSE);
             if (!valid || !value || value > limits[i])
-                return L"WebM 最长边 1–1024，帧率 1–60，帧号 1–300。留空使用默认值。";
+                return L"动画最长边 1–1024，帧率 1–60，帧号 1–300。留空使用默认值。";
             *fields[i] = value;
         }
 #endif

@@ -67,6 +67,10 @@ tg_result tg_encode(tg_media type, const char *format, const tg_bytes *source,
             return (tg_result){TG_FILE, "静态贴纸只有一帧。"};
         return tg_webp_to_png(source->data, source->length, output);
     }
+#ifdef TG_ENABLE_TGS
+    if (type == TG_ANIMATED && (!strcmp(format, "gif") || !strcmp(format, "png")))
+        return tg_tgs(source, !strcmp(format, "gif"), options, output);
+#endif
     if (type == TG_VIDEO && (!strcmp(format, "gif") || !strcmp(format, "png"))) {
 #ifdef TG_ENABLE_ANIMATION
         return tg_webm(source, !strcmp(format, "gif"), options, output);
@@ -75,7 +79,7 @@ tg_result tg_encode(tg_media type, const char *format, const tg_bytes *source,
 #endif
     }
     return (tg_result){TG_UNAVAILABLE, type == TG_ANIMATED ?
-        "暂不支持 TGS 转换，请保留原件。" : "静态贴纸仅支持 PNG 和原件。"};
+        "本版本未启用 TGS 动画组件。" : "静态贴纸仅支持 PNG 和原件。"};
 }
 
 static tg_result read_source(const char *path, tg_bytes *source)

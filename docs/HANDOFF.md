@@ -1,8 +1,8 @@
 # TGSticker 开发交接
 
-**当前基线为 v0.5.0-dev，已完成第五阶段中经用户确认的 WebM 范围。**
+**当前基线为 v0.6.0-dev。TGS 和 WebM 转 GIF、PNG 均归属第五阶段动画扩展，第六阶段发布尚未开始。**
 
-新会话先完整阅读 [开发任务书](../TGSticker-Codex.md) 和本文，使用简体中文交流。用户已明确暂缓 TGS 转换，FFmpeg 使用外部程序，缺失时由 CLI 和 GUI 提示。未引入 rlottie，未捆绑媒体程序。使用说明见 [README](../README.md)，源码路线见 [LEARNING](LEARNING.md)。
+新会话先完整阅读 [开发任务书](../TGSticker-Codex.md) 和本文，使用简体中文交流。用户确认继续第五阶段 TGS 转换，rlottie 静态链接到 tg-render。FFmpeg 使用外部程序，缺失时由 CLI 和 GUI 提示。使用说明见 [README](../README.md)，源码路线见 [LEARNING](LEARNING.md)。
 
 ## 1. 从哪里继续
 
@@ -14,8 +14,12 @@
 | 2 | `9e65021` | 配置、网络诊断、代理、列表、串行原件下载、本机 HTTPS 测试 |
 | 3 | `e626f67` | 静态 WebP 转透明 PNG、离线批处理、重名及失败保护 |
 | 4 | `cdaa379` | Win32 中文界面、缩略图、多选、网络设置、后台任务与取消 |
+| 5 | `969136a` | WebM 转 GIF 和 PNG、外部 FFmpeg 调用 |
+| 5（续） | `v0.6.0-dev` | TGS 转 GIF 和 PNG、独立渲染进程、逐帧管道 |
 
-第五阶段便携目录为 `dist/TGSticker-0.5.0-dev-win64/`，压缩包为同名 ZIP。CLI 1,562,638 字节，GUI 1,663,502 字节，ZIP 1,597,536 字节。已核对导入表仅有 Windows 系统库和 UCRT。包中无 FFmpeg、FFprobe 和测试程序。
+当前第五阶段开发包为 `dist/TGSticker-0.6.0-dev-win64.zip`，2,273,086 字节。安装目录与 ZIP 同名。CLI 1,571,854 字节，GUI 1,673,742 字节，tg-render 1,645,070 字节。导入表仅有系统库和 UCRT。已核对包含 rlottie 许可，不含 FFmpeg、FFprobe 或测试程序。
+
+上一版第五阶段便携目录为 `dist/TGSticker-0.5.0-dev-win64/`，压缩包为同名 ZIP。CLI 1,562,638 字节，GUI 1,663,502 字节，ZIP 1,597,536 字节。已核对导入表仅有 Windows 系统库和 UCRT。包中无 FFmpeg、FFprobe 和测试程序。
 
 第四阶段便携目录是 `dist/TGSticker/`。使用 `--strip` 安装后，CLI 为 1,553,422 字节，GUI 为 1,653,774 字节。`dist/TGSticker-0.4.0-dev-win64.zip` 为 1,586,923 字节，含两个程序、示例配置、README 和许可证。导入表仅含 Windows 系统库及 UCRT。构建目录、下载缓存和发布包均被 Git 忽略，换机后需要重新构建。
 
@@ -89,9 +93,11 @@ ctest --test-dir build-cli-only -R 'core[.]png|cli[.]convert_files|core[.]files'
 
 预期生成 `demo/alpha.png`，再次执行默认跳过。样本是 4×2 无损 WebP，`tests/test_png.c` 记录了全部 32 个 RGBA 字节。新增动画测试时建议保留这种可直接核对的预期值，并覆盖首帧、末帧、越界编号以及半透明边缘。测试通过后仍应检查退出码、stdout 与 stderr 是否符合 CLI 约定。
 
-## 5. 第五阶段 WebM 转换
+## 5. 第五阶段动画扩展
 
-Windows 11 x64 延续原有 MinGW、静态依赖和 Ninja。新增独立目录，不需要重建依赖。下列命令可复现本次 Release 测试和安装。
+### WebM 子阶段（v0.5.0-dev）
+
+Windows 11 x64 延续原有 MinGW、静态依赖和 Ninja。新增独立目录，不需要重建依赖。以下为历史版本的构建记录，仅在 v0.5.0-dev 对应源码使用。
 
 ```powershell
 cmake -S . -B build-animation -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DBUILD_TESTING=ON -DTG_TEST_MEDIA=ON -DTG_TEST_HTTPS=ON '-DTG_OPENSSL=D:/runtime/git/ucrt64/bin/openssl.exe' '-DCMAKE_C_FLAGS=-Werror -fanalyzer'
@@ -107,7 +113,24 @@ python tests/webm.py dist/TGSticker-0.5.0-dev-win64/tgsticker.exe
 - [媒体测试](../tests/webm.py) 验证尺寸、帧数、时长、循环、逐帧透明区域、缩放、帧率、首末帧、越界、损坏、重名和未安装 FFmpeg。测试专用慢进程只生成在构建目录的 tests/isolated，检查取消与凭据隔离。模拟下载覆盖保留原件、成功后不留原件、重复跳过，以及 GUI 的缺失提示和实际 GIF 输出。
 - 手工验证可按 LEARNING 末节运行两条命令。GUI 可在「透明 PNG」选择帧号，在「动态 GIF」调整帧率，留空保留默认值。不同 FFmpeg 构建可能缺少必要解码器或滤镜。GIF 二值透明和时间精度限制见 README。
 
-后续范围由用户决定。TGS、APNG、动态 WebP、并发、代理扩展和跨平台发布回归仍未实现或未验收。
+### TGS 子阶段（v0.6.0-dev，仍属第五阶段）
+
+仅首次或依赖缺失时运行 `cmake -P cmake/rlottie.cmake`。本机已在 build-deps 缓存上游压缩包，固定 Samsung/rlottie 提交 ea06d2f29ba01b8d06c00a838d107f5e484ae59b。校验 SHA-256 后在构建副本中调整 CMake 版本、MinGW 静态导入声明和链接参数，移除图像加载器与 stb，关闭线程、模块及缓存。用 Ninja 生成独立静态库。普通 CMake 配置不下载依赖。
+
+```powershell
+cmake -S . -B build-tgs -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DTG_ENABLE_TGS=ON -DBUILD_TESTING=ON -DTG_TEST_MEDIA=ON -DTG_TEST_HTTPS=ON '-DTG_OPENSSL=D:/runtime/git/ucrt64/bin/openssl.exe' '-DCMAKE_C_FLAGS=-Werror -fanalyzer'
+cmake --build build-tgs -j 6
+ctest --test-dir build-tgs -j 6 --output-on-failure
+cmake --install build-tgs --prefix dist/TGSticker-0.6.0-dev-win64 --strip
+python tests/tgs.py dist/TGSticker-0.6.0-dev-win64/tgsticker.exe dist/TGSticker-0.6.0-dev-win64/tg-render.exe
+python tests/webm.py dist/TGSticker-0.6.0-dev-win64/tgsticker.exe
+```
+
+- Windows 11 x64 实测 build-tgs 非 HTTPS 55/55，沙箱外回环 HTTPS 2/2。build-tgs-cli 关闭 GUI、媒体测试和 HTTPS 后 52/52，build-animation 关闭 TGS 后 54/54，build-cli-only 46/46，build-gui 和 build-gui-release 各 49/49。安装后的 CLI 通过两项媒体脚本。无真实 Telegram 账号联调，无其他平台实测。
+- [tgs.c](../src/core/tgs.c) 负责有界 gzip 解压和元数据检查。[tg-render](../src/render/main.c) 与 CLI、GUI 同目录。它通过 rlottie C API 逐帧渲染，输出非预乘 RGBA。提帧复用 libpng，GIF 通过匿名管道连接 FFmpeg。父进程可在渲染器阻塞时取消并回收两个子进程。Windows Job Object 限制渲染进程内存为 512 MiB。子进程隔离故障，不提供完整安全沙箱。
+- [TGS 验收脚本](../tests/tgs.py) 检查缺失组件、中文路径、透明像素、首末帧、越界、缩放、损坏数据和解压限制。自制 5 帧样本为 64×32、1 秒，标准尺寸派生样本为 512×512、60 fps、180 帧、3 秒，降到 30 fps 后为 90 帧。模拟 HTTPS 还覆盖 CLI 下载回退和 GUI 混合下载。按 LEARNING 末节手工提取第 5 帧并查看 GIF 循环。非标准动画特性和真实贴纸包覆盖率尚未验证。
+
+后续仍属第五阶段的扩展有 APNG、动态 WebP。并发、代理扩展和跨平台发布回归归第六阶段。
 
 ## 6. 会话与提交约定
 
@@ -117,4 +140,4 @@ python tests/webm.py dist/TGSticker-0.5.0-dev-win64/tgsticker.exe
 
 ### 新会话启动语
 
-> 继续开发当前目录中的 TGSticker 项目。先完整阅读 TGSticker-Codex.md 和 docs/HANDOFF.md。第五阶段已完成 WebM 转 GIF 和指定帧 PNG，继续使用外部 FFmpeg，暂缓 TGS 转换。先核对 Git 状态并确认下一步范围。按需读取源码，复用构建目录，使用简体中文交流。
+> 继续开发当前目录中的 TGSticker 项目。先完整阅读 TGSticker-Codex.md 和 docs/HANDOFF.md。第五阶段已完成 TGS 和 WebM 转 GIF 与指定帧 PNG，使用同目录的 tg-render 和外部 FFmpeg。第六阶段发布尚未开始。先核对 Git 状态并确认下一步范围。按需读取源码，复用构建目录，使用简体中文交流。

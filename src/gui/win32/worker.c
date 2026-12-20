@@ -10,9 +10,9 @@ static void report(void *context, size_t number, const char *filename, tg_result
 {
     (void)filename;
     gui_job *job = context;
-    /* 混合包中即使先遇到 TGS，也要在最终状态栏提示 FFmpeg 缺失。 */
+    /* 在混合包的最终状态栏优先展示缺失的动画组件。 */
     if (result.code && (!job->detail || (result.code == TG_UNAVAILABLE &&
-        job->source->items[number - 1].media == TG_VIDEO))) job->detail = result.message;
+        job->source->items[number - 1].media != TG_STATIC))) job->detail = result.message;
     ++job->completed;
     PostMessageW(job->window, WM_TG_PROGRESS, job->completed, (LPARAM)number);
 }

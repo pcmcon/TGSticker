@@ -64,7 +64,12 @@ static void show_help(cli_command command)
     if (command == CMD_DOWNLOAD || command == CMD_CONVERT) {
         write_text(false,
             "  --on-conflict skip|overwrite|rename  默认 skip\n"
-            "静态 WebP 保留原始尺寸。TGS 仅支持原件。\n");
+            "静态 WebP 保留原始尺寸。\n");
+#ifdef TG_ENABLE_TGS
+        write_text(false, "  TGS 可提取透明 PNG，转 GIF 需要外部 FFmpeg。\n");
+#else
+        write_text(false, "  TGS 仅支持原件。\n");
+#endif
 #ifdef TG_ENABLE_ANIMATION
         write_text(false,
             "  WebM 需要外部 FFmpeg。--format gif 输出循环动画，png 默认提取首帧。\n"
@@ -266,7 +271,7 @@ int run_cli(int argc, char **argv)
     }
 #ifdef TG_ENABLE_ANIMATION
     if (args.frame > 300 || args.fps > 60 || args.size > 1024)
-        return invalid("WebM 帧号上限 300，帧率上限 60，最长边上限 1024。");
+        return invalid("动画帧号上限 300，帧率上限 60，最长边上限 1024。");
     const char *format = args.format ? args.format : args.command == CMD_DOWNLOAD ? "original" : "auto";
     if ((args.fps && !strcmp(format, "png")) ||
         ((args.size || args.fps) && !strcmp(format, "original")))

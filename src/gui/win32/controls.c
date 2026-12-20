@@ -67,7 +67,7 @@ bool create_controls(gui_state *s)
     combo(w, ID_FORMAT, L"原件", L"透明 PNG", L"自动");
 #ifdef TG_ENABLE_ANIMATION
     SendDlgItemMessageW(w, ID_FORMAT, CB_ADDSTRING, 0, (LPARAM)L"动态 GIF");
-    control(w, ID_VIDEO_LABEL, WC_STATICW, L"WebM", SS_CENTERIMAGE);
+    control(w, ID_VIDEO_LABEL, WC_STATICW, L"动画参数", SS_CENTERIMAGE);
     control(w, ID_VIDEO_SIZE, WC_EDITW, L"最长边（1–1024）", ES_NUMBER);
     control(w, ID_VIDEO_FPS, WC_EDITW, L"GIF 帧率（1–60）", ES_NUMBER);
     control(w, ID_VIDEO_FRAME, WC_EDITW, L"PNG 帧号（1–300）", ES_NUMBER);

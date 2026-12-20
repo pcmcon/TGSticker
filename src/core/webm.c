@@ -4,7 +4,7 @@
 #include <string.h>
 
 /* 按 GIF 块边界计数，不能直接搜索逗号，压缩数据内也可能有同一字节。 */
-static bool complete_gif(const unsigned char *p, size_t size)
+bool tg_complete_gif(const unsigned char *p, size_t size)
 {
     if (size < 14 || memcmp(p, "GIF89a", 6)) return false;
     unsigned frames = 0;
@@ -44,8 +44,7 @@ tg_result tg_webm(const tg_bytes *source, bool gif, const tg_options *options, t
     /* 每帧一张调色板，避免整段 RGBA 在 split 的另一支上排队。
        多编码一帧用于发现超限，拒绝把截断的动画当成成功。 */
     int n = snprintf(filter, sizeof(filter), "[0:v:0]%strim=end_frame=301,%sformat=rgba%s[out]",
-        timing, scale, gif ? ",split[a][b];[a]palettegen=stats_mode=single:reserve_transparent=1[p];"
-        "[b][p]paletteuse=new=1:alpha_threshold=128" : "");
+        timing, scale, gif ? TG_GIF_PALETTE : "");
     if (n < 0 || (size_t)n >= sizeof(filter)) return (tg_result){TG_INTERNAL, "滤镜参数过长。"};
     char *args[] = {
         "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "pipe",
@@ -56,9 +55,9 @@ tg_result tg_webm(const tg_bytes *source, bool gif, const tg_options *options, t
         "-f", gif ? "gif" : "image2pipe", gif ? "-loop" : "-pix_fmt", gif ? "0" : "rgba",
         "pipe:1", NULL
     };
-    tg_result result = tg_run_ffmpeg(args, source, options, output);
+    tg_result result = tg_run_media(NULL, args, source, options, output);
     if (result.code) return result;
-    bool valid = gif ? complete_gif(output->data, output->length) :
+    bool valid = gif ? tg_complete_gif(output->data, output->length) :
         output->length >= 20 && !memcmp(output->data, "\x89PNG\r\n\x1a\n", 8) &&
         !memcmp(output->data + output->length - 8, "IEND", 4);
     if (!valid) {

@@ -14,7 +14,7 @@ int main(void)
     unsigned char data[] = {1};
     tg_bytes input = {data, 1}, output = {0};
     char *args[] = {"ffmpeg", "-test", NULL};
-    tg_result result = tg_run_ffmpeg(args, &input, &options, &output);
+    tg_result result = tg_run_media(NULL, args, &input, &options, &output);
     free(output.data);
     return result.code == TG_CANCELLED && calls == 4 ? 0 : 1;
 }

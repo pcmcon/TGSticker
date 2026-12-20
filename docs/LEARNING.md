@@ -124,3 +124,20 @@ git status --short
 5. 编码成功后，调用方拥有输出缓冲区。它用 `tg_write_output()` 按重名策略安全落盘，再用 free 释放内存。转换失败时 [download.c](../src/core/download.c) 尝试保留原件，取消则直接清理。保留原件仍计入转换失败。
 
 [webm.py](../tests/webm.py) 检查 64×32 的五帧透明样本。每一帧左边的透明像素分别为 16、20、24、28、32 个。缩小并加倍帧率后应得到 32×16、10 帧、1 秒的循环 GIF。试着把 PNG 帧号改成 6，确认错误不会覆盖旧文件。
+
+## 第五阶段续篇：从 TGS 到 GIF
+
+先在仓库根目录按 README 构建 TGS 版，然后使用自制样本，在同一目录查看两种输出。
+
+```powershell
+.\build-tgs\tgsticker.exe convert .\tests\alpha.tgs --format gif --output .\build-tgs\demo --on-conflict overwrite
+.\build-tgs\tgsticker.exe convert .\tests\alpha.tgs --format png --frame 5 --output .\build-tgs\demo --on-conflict overwrite
+```
+
+1. 从 [convert.c](../src/core/convert.c) 的 `tg_encode()` 跟到 [tgs.c](../src/core/tgs.c)。`unpack()` 用 zlib 的 gzip 模式解压，额外预留一个字节放字符串结束标记。先检查压缩流结束、长度和内嵌零字节，避免 JSON 解析器只处理前半段。
+2. `inspect()` 读取画布、帧率、起点 ip 和终点 op。op 不算在播放范围内。样本从 0 到 5，一共五帧，命令行第 5 帧对应渲染器的下标 4。放大或缩小时，核心库先算好目标尺寸，直接渲染矢量图。
+3. [process.c](../src/platform/process.c) 的 `tg_run_media()` 有三种调用。WebM 只启动 FFmpeg，TGS 提取 PNG 只启动 tg-render，TGS 转 GIF 同时启动二者。最后一种情况用单向管道把原始帧从渲染器交给 FFmpeg。父进程关闭它自己的两端，否则写入者结束后读取者可能一直等不到 EOF。父进程轮询两个子进程，失败、取消或超时会回收仍在运行的进程。
+4. [渲染器](../src/render/main.c) 是一个独立 C17 程序，静态链接第三方 C++ 库 rlottie 并调用 C 接口。它从标准输入读取 JSON，每次渲染都复用一个像素缓冲区。512×512 的 180 帧原始数据共有 180 MiB，缓冲区只需 1 MiB，另外还有动画模型、管道和编码器占用。
+5. rlottie 的颜色带有预乘透明度。像素值 0x80800000 表示半透明红色。将红色 128 乘以 255，再除以透明度 128，可还原为 255。Alpha 为零时直接清零，避免除零。PNG 保留半透明，GIF 只能选择透明或不透明。
+
+[tests/tgs.py](../tests/tgs.py) 会临时把 CLI 单独放进空目录，再加入渲染器，分别验证缺失组件、无 FFmpeg 提帧、透明背景、帧数、时长和损坏输入。[取消测试](../tests/test_cancel_tgs.c) 使用不读取管道的模拟编码器，让渲染器在写入时阻塞，检查父进程能否正常结束任务。
