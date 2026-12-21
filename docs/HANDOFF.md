@@ -1,8 +1,8 @@
 # TGSticker 开发交接
 
-**当前基线为 v0.6.0-dev。TGS 和 WebM 转 GIF、PNG 均归属第五阶段动画扩展，第六阶段发布尚未开始。**
+**当前基线为 v0.6.1-dev。第六阶段 6.1 代理协议扩展已完成。下一会话优先继续 6.2 并发下载，版本 v0.6.2-dev。**
 
-新会话先完整阅读 [开发任务书](../TGSticker-Codex.md) 和本文，使用简体中文交流。用户确认继续第五阶段 TGS 转换，rlottie 静态链接到 tg-render。FFmpeg 使用外部程序，缺失时由 CLI 和 GUI 提示。使用说明见 [README](../README.md)，源码路线见 [LEARNING](LEARNING.md)。
+新会话先完整阅读 [开发任务书](../TGSticker-Codex.md) 和本文，使用简体中文交流。用户确认继续使用 0.6.x-dev 版本系列，每次只增加末位。第五阶段已支持 TGS 和 WebM 转 GIF、PNG，rlottie 静态链接到 tg-render。FFmpeg 使用外部程序，缺失时由 CLI 和 GUI 提示。使用说明见 [README](../README.md)，源码路线见 [LEARNING](LEARNING.md)。
 
 ## 1. 从哪里继续
 
@@ -16,8 +16,11 @@
 | 4 | `cdaa379` | Win32 中文界面、缩略图、多选、网络设置、后台任务与取消 |
 | 5 | `969136a` | WebM 转 GIF 和 PNG、外部 FFmpeg 调用 |
 | 5（续） | `v0.6.0-dev` | TGS 转 GIF 和 PNG、独立渲染进程、逐帧管道 |
+| 6.1 | `v0.6.1-dev` | HTTP、HTTPS、SOCKS5、SOCKS5H 代理及回环验收 |
 
-当前第五阶段开发包为 `dist/TGSticker-0.6.0-dev-win64.zip`，2,273,086 字节。安装目录与 ZIP 同名。CLI 1,571,854 字节，GUI 1,673,742 字节，tg-render 1,645,070 字节。导入表仅有系统库和 UCRT。已核对包含 rlottie 许可，不含 FFmpeg、FFprobe 或测试程序。
+当前便携包为 `dist/TGSticker-0.6.1-dev-win64.zip`，2,277,582 字节。CLI 1,575,950 字节，GUI 1,677,326 字节，tg-render 1,645,070 字节。导入表只有系统库和 UCRT。包内没有 FFmpeg、账号配置、测试证书或开发程序。
+
+第五阶段开发包为 `dist/TGSticker-0.6.0-dev-win64.zip`，2,273,086 字节。安装目录与 ZIP 同名。CLI 1,571,854 字节，GUI 1,673,742 字节，tg-render 1,645,070 字节。导入表仅有系统库和 UCRT。已核对包含 rlottie 许可，不含 FFmpeg、FFprobe 或测试程序。
 
 上一版第五阶段便携目录为 `dist/TGSticker-0.5.0-dev-win64/`，压缩包为同名 ZIP。CLI 1,562,638 字节，GUI 1,663,502 字节，ZIP 1,597,536 字节。已核对导入表仅有 Windows 系统库和 UCRT。包中无 FFmpeg、FFprobe 和测试程序。
 
@@ -57,7 +60,7 @@ cmake -S . -B build-gui-release -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_C_F
 
 ### 已解决的构建问题
 
-- Windows 使用精简的静态 libcurl 和 Schannel，仅编入 HTTP/HTTPS。工具链自带的 libcurl DLL 有额外依赖，不用于发布。WebP 优先链接解码库 `libwebpdecoder.a`。
+- Windows 使用精简的静态 libcurl 和 Schannel，目标传输协议仅编入 HTTP/HTTPS，允许通过 SOCKS5 和 SOCKS5H 代理连接。工具链自带的 libcurl DLL 有额外依赖，不用于发布。WebP 优先链接解码库 `libwebpdecoder.a`。
 - Windows 下 zlib 1.4 的静态库为 `libzs.a`。依赖脚本向 libpng 显式传入该路径，顶层 CMake 也单独查找。更换编译器时分开构建依赖和项目，避免混用缓存。
 - 本机 GCC 自动插入 `default-manifest.o`。GUI 的 CMake 通过目标专用的 `-B` 路径提供自定义清单，避免资源冲突。保留 Common Controls v6 和 PerMonitorV2 声明。
 - Linux 优先使用发行版开发库。Ubuntu 可准备 libcurl4-openssl-dev、libcjson-dev、libwebp-dev、libpng-dev 和 zlib1g-dev。无桌面环境必须能独立构建和运行 CLI。平台特有的路径、线程及进程处理放在平台层，核心字符串用 UTF-8，Win32 边界转 UTF-16。
@@ -78,7 +81,7 @@ cmake -S . -B build-gui-release -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_C_F
 ## 4. 已验证范围与未测项
 
 - 第四阶段最终结果为独立 CLI Release 46/46，启用 GUI 和本地 HTTPS 测试的 Debug、Release 各 49/49。已验证代理隔离、错误脱敏、下载与回退、中文路径、透明 PNG、重名及取消保护。512×512 梯度样本转换前后解码的 RGBA 哈希一致。
-- `tests/local_https.py` 仅在回环地址模拟 HTTPS 和 CONNECT，证书与凭据临时生成。只有独立测试目标编入 `TG_LOCAL_TEST`。生产程序不得引入可改写 Telegram 地址或替换证书的测试入口。
+- `tests/local_https.py` 仅在回环地址模拟 Telegram HTTPS、HTTP/HTTPS CONNECT 和 SOCKS5，证书与凭据临时生成。只有独立测试目标编入 `TG_LOCAL_TEST`。生产程序不得引入可改写 Telegram 地址或替换证书的测试入口。
 - `tests/test_gui.c` 使用隐藏窗口验证缩略图、多选、模拟 DPI 变化及慢请求期间取消和关闭。便携 GUI 已独立启动，代理、格式和冲突默认值分别为自动、原件、跳过，退出码 0。
 - 未进行真实 Telegram 联调、物理多屏切换、Windows 10、MSVC、Clang、Ubuntu Server、Linux ARM64 或 macOS ARM64 实测。真实联调必须单独启用。不要将设计目标视为测试结果。
 
@@ -130,9 +133,36 @@ python tests/webm.py dist/TGSticker-0.6.0-dev-win64/tgsticker.exe
 - [tgs.c](../src/core/tgs.c) 负责有界 gzip 解压和元数据检查。[tg-render](../src/render/main.c) 与 CLI、GUI 同目录。它通过 rlottie C API 逐帧渲染，输出非预乘 RGBA。提帧复用 libpng，GIF 通过匿名管道连接 FFmpeg。父进程可在渲染器阻塞时取消并回收两个子进程。Windows Job Object 限制渲染进程内存为 512 MiB。子进程隔离故障，不提供完整安全沙箱。
 - [TGS 验收脚本](../tests/tgs.py) 检查缺失组件、中文路径、透明像素、首末帧、越界、缩放、损坏数据和解压限制。自制 5 帧样本为 64×32、1 秒，标准尺寸派生样本为 512×512、60 fps、180 帧、3 秒，降到 30 fps 后为 90 帧。模拟 HTTPS 还覆盖 CLI 下载回退和 GUI 混合下载。按 LEARNING 末节手工提取第 5 帧并查看 GIF 循环。非标准动画特性和真实贴纸包覆盖率尚未验证。
 
-后续仍属第五阶段的扩展有 APNG、动态 WebP。并发、代理扩展和跨平台发布回归归第六阶段。
+APNG 与动态 WebP 仍属第五阶段可选扩展，后续按用户优先级安排。
 
-## 6. 会话与提交约定
+## 6. 第六阶段发布
+
+### 6.1 代理协议扩展（v0.6.1-dev）
+
+- 复用静态 libcurl 8.24.0 和 Schannel，未引入新依赖。CLI、GUI、配置共用 `http.c`。手动模式按小写地址前缀选择 HTTP、HTTPS、SOCKS5 或 SOCKS5H，强制覆盖 NO_PROXY，失败不得直连。HTTPS 代理要求运行时含 CURL_VERSION_HTTPS_PROXY，必须同时验证代理和目标两个 TLS 证书及主机名。
+- SOCKS5 使用本机解析，SOCKS5H 传递域名。未提供用户名时仅使用免认证。提供用户名时使用用户名密码认证，libcurl 8.23+ 通过 CURLAUTH_ONLY 禁止退回免认证。7.73+ 利用 CURLINFO_PROXY_ERROR 细分错误。较早版本的兼容分支和不含 HTTPS 代理能力的构建未实测。
+- [local_https.py](../tests/local_https.py) 使用独立的代理和目标临时证书。测试代理只处理回环目标，记录实际收到的 CONNECT 和 SOCKS 地址类型。GUI 先验证 HTTP，再切换到 SOCKS5H，确认凭据清空、重新认证、缩略图和文件均走新代理。只有 TG_LOCAL_TEST 目标支持回环主机和临时 CA。
+- Windows 11 x64，GCC 16.2.0 实测 build-tgs 66/66，build-animation 63/63，build-gui、build-gui-release 各 58/58，build-cli-only 55/55，build-tgs-cli 61/61。前四组分别运行非 HTTPS 测试和沙箱外的两个 HTTPS 测试，日志均确认通过双层 TLS 验证。安装后的 CLI 通过 TGS、WebM 脚本。未使用真实账号或外部代理，未测试其他平台。
+
+增量构建和验收命令如下。全新配置沿用第五阶段的 build-tgs 配置，安装时使用本节版本号。手工测试可在 GUI 网络设置中选择手动代理，按 README 填入实际地址，无 Token 时应显示跳过认证。
+
+```powershell
+cmake --build build-tgs -j 6
+ctest --test-dir build-tgs -E 'https$' -j 6 --output-on-failure
+ctest --test-dir build-tgs -R 'https$' -j 2 --output-on-failure
+cmake --install build-tgs --prefix dist/TGSticker-0.6.1-dev-win64 --strip
+python tests/tgs.py dist/TGSticker-0.6.1-dev-win64/tgsticker.exe dist/TGSticker-0.6.1-dev-win64/tg-render.exe
+python tests/webm.py dist/TGSticker-0.6.1-dev-win64/tgsticker.exe
+```
+
+### 6.2 下一步并发下载（计划 v0.6.2-dev，尚未实现）
+
+1. 现有 `--concurrency` 与 JSON 的 `network.concurrency` 已进入 tg_config，默认 1。`tg_open()` 仍拒绝大于 1，测试 `cli.concurrency` 也断言退出 8。接入实际调度后再调整验证、帮助和测试。建议保留串行默认值，最大值 8 作为待实测方案。GUI 目前可加载配置，尚无并发控件。
+2. [download.c](../src/core/download.c) 的 `tg_download()` 逐张调用 `save_one()`，先判断是否跳过，再由 [telegram.c](../src/core/telegram.c) 的 `tg_fetch()` 获取 getFile 路径并下载字节。建议把跳过判断、网络请求和转换保存拆开，复用 `tg_encode()` 和 `tg_write_output()`。不要重新实现路径和冲突策略。
+3. 优先评估 libcurl Multi。当前 tg_session 只持有一个 easy 句柄及会话级 rate_limited。需为每个在途请求保留独立句柄、缓冲区、请求阶段、原始编号及重试状态，复用本阶段代理协议、认证、TLS、大小限制和取消逻辑。避免某个请求重置其他请求的限流状态。429 按 retry_after 统一暂停派发，耗尽后停止批次。永久认证失败和代理故障不得继续派发或回退直连。
+4. 建议网络并发、媒体转换串行，限制待转换总字节和任务数量。避免在驱动网络的线程中长时间同步等待 FFmpeg。原有进度回调和 GUI 消息应由单一任务线程有序投递，保留文件编号、统计、取消时的子进程回收和旧成品保护。并发测试使用本机模拟服务的在途计数、同步屏障和乱序响应，避免仅靠耗时判断。覆盖并发上限、限流、代理隔离、冲突、部分失败、取消和窗口关闭，检查日志不泄密。
+
+## 7. 会话与提交约定
 
 按需读取相关源码和最近失败日志。优先增量构建，先跑相关测试，阶段结束再完整回归。只输出摘要和必要的诊断。中断后先核对 Git 状态、最近构建日志与测试结果，避免重复下载依赖或全盘扫描。
 
@@ -140,4 +170,4 @@ python tests/webm.py dist/TGSticker-0.6.0-dev-win64/tgsticker.exe
 
 ### 新会话启动语
 
-> 继续开发当前目录中的 TGSticker 项目。先完整阅读 TGSticker-Codex.md 和 docs/HANDOFF.md。第五阶段已完成 TGS 和 WebM 转 GIF 与指定帧 PNG，使用同目录的 tg-render 和外部 FFmpeg。第六阶段发布尚未开始。先核对 Git 状态并确认下一步范围。按需读取源码，复用构建目录，使用简体中文交流。
+> 继续开发当前目录中的 TGSticker 项目。先完整阅读 TGSticker-Codex.md 和 docs/HANDOFF.md。当前 v0.6.1-dev 已完成代理协议扩展，继续第六阶段 6.2 并发下载，目标 v0.6.2-dev。先核对 Git 状态，按需读取相关源码，复用工程、依赖与构建目录，避免冗长日志。使用简体中文交流。

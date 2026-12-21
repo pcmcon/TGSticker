@@ -80,6 +80,8 @@ static void show_help(cli_command command)
     if (command != CMD_CONVERT) {
         write_text(false,
             "  -x, --proxy <地址>  手动代理，与 --no-proxy 互斥\n"
+            "  格式为 协议://主机:端口，支持 http、https（视构建而定）、socks5、socks5h\n"
+            "  socks5 在本机解析目标，socks5h 由代理解析。认证信息请用环境变量。\n"
             "  --no-proxy          强制直连，默认使用环境代理规则\n"
             "  --connect-timeout <秒>  默认 10\n"
             "  --timeout <秒>          默认 60\n"
@@ -167,8 +169,9 @@ static tg_result show_check(tg_session *session, bool has_token)
     const char *auth = !has_token ? "跳过（未提供 Token）" : !report.auth_attempted ?
         "未执行" : report.authenticated ? "成功" : "失败";
     char line[512];
-    snprintf(line, sizeof(line), "网络连接: %s\n代理隧道: %s\nTLS: %s\nTelegram 认证: %s\n",
+    snprintf(line, sizeof(line), "网络连接: %s\n代理隧道: %s%s%s\nTLS: %s\nTelegram 认证: %s\n",
              report.connected ? "成功" : "未建立", proxy,
+             report.proxy_protocol ? " " : "", report.proxy_protocol ? report.proxy_protocol : "",
              report.tls ? "通过" : "未通过或未执行", auth);
     write_text(false, line);
     return result;

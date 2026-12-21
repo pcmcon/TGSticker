@@ -6,6 +6,8 @@
 
 struct tg_session {
     CURL *handle;
+    const struct tg_proxy_protocol *proxy; /* 仅手动模式使用静态协议表。 */
+    long socks_auth; /* 会话建立时确定，重试和并发请求复用。 */
     const tg_config *config;
     tg_options options;
     bool rate_limited;

@@ -141,3 +141,13 @@ git status --short
 5. rlottie 的颜色带有预乘透明度。像素值 0x80800000 表示半透明红色。将红色 128 乘以 255，再除以透明度 128，可还原为 255。Alpha 为零时直接清零，避免除零。PNG 保留半透明，GIF 只能选择透明或不透明。
 
 [tests/tgs.py](../tests/tgs.py) 会临时把 CLI 单独放进空目录，再加入渲染器，分别验证缺失组件、无 FFmpeg 提帧、透明背景、帧数、时长和损坏输入。[取消测试](../tests/test_cancel_tgs.c) 使用不读取管道的模拟编码器，让渲染器在写入时阻塞，检查父进程能否正常结束任务。
+
+## 第六阶段 6.1  从代理地址到连接检查
+
+以 `tgsticker check -x socks5h://127.0.0.1:1080` 为例，端口应替换为本机的实际代理端口。只读代码时无需运行联网命令。
+
+1. [args.c](../src/cli/args.c) 解析 `-x` 并拒绝含 @ 的代理地址。[main.c](../src/cli/main.c) 将模式设为手动。GUI 从「手动代理」和独立的账号、密码输入框取得同样的信息。
+2. [http.c](../src/core/http.c) 的 `tg_open()` 初始化 libcurl 后用 `select_proxy()` 匹配协议表。会话只保存指向静态表的指针。表的生命周期覆盖整个程序，不需要复制或释放。HTTPS 代理需要检查运行时能力，SOCKS5 凭据按字节数限制长度。
+3. 每次请求都会重置句柄，`configure()` 要重新设置代理类型、认证、TLS 和 `CURLOPT_NOPROXY`。这里的空字符串表示不允许环境中的 NO_PROXY 绕过手动代理。强制直连时设置的却是 `CURLOPT_PROXY` 为空，两者作用不同。
+4. HTTP 和 HTTPS 代理通过 CONNECT 建立隧道。HTTPS 代理还有一层独立的证书校验。SOCKS5 握手不返回 HTTP 状态码，不能只看 CONNECT 200。手动 SOCKS 隧道经过目标 TLS 验证后可确定连接成功。CLI 与 GUI 从同一个 `tg_check_report` 读取结果。
+5. 打开 [local_https.py](../tests/local_https.py) 的 `exercise_proxies()`。它给两种 SOCKS 模式使用同一个 localhost 目标。观察 `socks_handshake()` 中的地址类型，SOCKS5 发送回环 IP，SOCKS5H 发送域名。HTTPS 代理测试使用两张不同的临时证书，分别验证在发出 CONNECT 前和发出 Telegram 请求前拒绝错误证书。测试不会访问 Telegram。

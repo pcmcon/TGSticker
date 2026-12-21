@@ -182,13 +182,22 @@ static int integration(gui_state *s)
     SetDlgItemTextW(w, ID_PASSWORD, value);
     click(w, ID_TEST);
     CHECK(s->job && pump(s, 4000));
-    CHECK(contains(w, L"跳过") && contains(w, L"已连接"));
+    CHECK(contains(w, L"跳过") && contains(w, L"已连接") && contains(w, L"HTTP"));
+    /* 更换到 SOCKS5H 后重新输入凭据，后续预览及下载必须全部走新代理。 */
+    CHECK(GetEnvironmentVariableW(L"TG_TEST_SOCKS", value, 512));
+    CHECK(_putenv_s("TG_TEST_LOCALHOST", "1") == 0);
+    SetDlgItemTextW(w, ID_ADDRESS, value);
+    CHECK(!GetWindowTextLengthW(GetDlgItem(w, ID_USER)));
+    CHECK(!GetWindowTextLengthW(GetDlgItem(w, ID_PASSWORD)));
+    SetDlgItemTextW(w, ID_USER, L"local");
+    CHECK(GetEnvironmentVariableW(L"TG_PROXY_PASSWORD", value, 512));
+    SetDlgItemTextW(w, ID_PASSWORD, value);
     CHECK(GetEnvironmentVariableW(L"TG_BOT_TOKEN", value, 512));
     SetDlgItemTextW(w, ID_TOKEN, value);
     SecureZeroMemory(value, sizeof(value));
     click(w, ID_TEST);
     CHECK(s->job && pump(s, 4000));
-    CHECK(contains(w, L"认证：通过"));
+    CHECK(contains(w, L"认证：通过") && contains(w, L"SOCKS5H"));
 
     SetDlgItemTextW(w, ID_LINK, L"example");
     click(w, ID_PARSE);

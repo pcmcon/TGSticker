@@ -45,6 +45,7 @@ typedef struct {
 typedef struct {
     bool connected, tunnel, tls, auth_attempted, authenticated;
     bool proxy_known, used_proxy;
+    const char *proxy_protocol; /* 手动模式的固定协议名，不包含地址或凭据。 */
 } tg_check_report;
 
 typedef struct {

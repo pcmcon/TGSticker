@@ -215,12 +215,14 @@ static void describe_result(gui_state *s, const gui_job *job)
     }
     if (job->kind == JOB_CHECK) {
         const tg_check_report *r = &job->check;
+        wchar_t protocol[16];
+        from_utf8(r->proxy_protocol, protocol, 16);
         const wchar_t *proxy = !r->proxy_known ? L"未知" : !r->used_proxy ? L"直连" :
                                r->tunnel ? L"已连接" : L"未建立";
         const wchar_t *auth = !r->auth_attempted ? (r->tls ? L"跳过（未提供 Token）" : L"未执行")
                               : r->authenticated ? L"通过" : L"失败";
-        swprintf(text, 640, L"网络：%ls    代理隧道：%ls    TLS：%ls    认证：%ls\n%ls",
-                 r->connected ? L"已连接" : L"未连接", proxy, r->tls ? L"通过" : L"未通过或未执行",
+        swprintf(text, 640, L"网络：%ls    代理隧道：%ls %ls    TLS：%ls    认证：%ls\n%ls",
+                 r->connected ? L"已连接" : L"未连接", proxy, protocol, r->tls ? L"通过" : L"未通过或未执行",
                  auth, reason);
     } else if (job->kind == JOB_PARSE && !job->result.code) {
         swprintf(text, 640, L"共 %u 张，已加载 %u 张预览。%ls%ls",
@@ -285,8 +287,16 @@ static void command(gui_state *s, int id, int event)
         else if (id == ID_TEST) start(s, JOB_CHECK);
         else if (id == ID_BROWSE) choose_folder(s);
         else if (id == ID_IMPORT) import_config(s);
-        else if ((id == ID_MODE || id == ID_FORMAT) && event == CBN_SELCHANGE) update_controls(s);
-        else if ((id == ID_LINK || id == ID_TOKEN) && event == EN_CHANGE && s->set.count) {
+        else if ((id == ID_MODE || id == ID_FORMAT) && event == CBN_SELCHANGE) {
+            update_controls(s);
+            if (id == ID_MODE) {
+                LRESULT mode = SendDlgItemMessageW(s->window, ID_MODE, CB_GETCURSEL, 0, 0);
+                if (mode == TG_MANUAL)
+                    status(s, L"代理地址支持 http://、https://、socks5:// 和 socks5h://。"
+                              L"使用 socks5h 时由代理解析目标域名。");
+                else status(s, L"代理模式已更改，请重新测试连接。");
+            }
+        } else if ((id == ID_LINK || id == ID_TOKEN) && event == EN_CHANGE && s->set.count) {
             clear_set(s);
             update_controls(s);
             status(s, L"链接或 Token 已更改，请重新解析。");

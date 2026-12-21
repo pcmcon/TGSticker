@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import shutil
 import socket
 import socketserver
@@ -81,28 +82,107 @@ def headers(conn):
     return data.decode("latin1").split("\r\n")
 
 
+def read_exact(conn, size):
+    data = bytearray()
+    while len(data) < size:
+        part = conn.recv(size - len(data))
+        if not part:
+            raise ConnectionError()
+        data.extend(part)
+    return bytes(data)
+
+
+def socks_handshake(conn):
+    # 仅接受测试服务的回环目标。记录地址类型，验证 DNS 由哪一端处理。
+    trace.append("SOCKS")
+    version, count = read_exact(conn, 2)
+    methods = read_exact(conn, count)
+    login = scenario in ("login", "gui")
+    method = 2 if login else 0
+    if version != 5 or method not in methods:
+        conn.sendall(b"\x05\xff")
+        return False
+    conn.sendall(bytes((5, method)))
+    if login:
+        version, length = read_exact(conn, 2)
+        user = read_exact(conn, length)
+        secret = read_exact(conn, read_exact(conn, 1)[0])
+        if version != 1 or user != b"local" or secret != password.encode():
+            conn.sendall(b"\x01\x01")
+            return False
+        conn.sendall(b"\x01\x00")
+    if read_exact(conn, 3) != b"\x05\x01\x00":
+        return False
+    kind = read_exact(conn, 1)[0]
+    if kind == 3:
+        if read_exact(conn, read_exact(conn, 1)[0]) != b"localhost":
+            return False
+        trace.append("domain")
+    elif kind in (1, 4):
+        address = read_exact(conn, 4 if kind == 1 else 16)
+        if address not in (socket.inet_aton("127.0.0.1"), bytes(15) + b"\x01"):
+            return False
+        trace.append("ip")
+    else:
+        return False
+    if int.from_bytes(read_exact(conn, 2), "big") != origin.server_address[1]:
+        return False
+    status = 2 if scenario == "deny" else 0
+    conn.sendall(bytes((5, status, 0, 1, 127, 0, 0, 1, 0, 0)))
+    return not status
+
+
+def http_connect(conn):
+    req = headers(conn)
+    if not req:
+        return False
+    trace.append("CONNECT")
+    if req[0].split()[:2] != ["CONNECT", f"127.0.0.1:{origin.server_address[1]}"]:
+        return False
+    if scenario == "407" or (scenario in ("login", "gui") and
+                             "Proxy-Authorization: " + authorization not in req):
+        conn.sendall(b'HTTP/1.1 407 Auth\r\nProxy-Authenticate: Basic realm="test"\r\n'
+                     b'Content-Length: 0\r\n\r\n')
+        return False
+    if scenario == "tunnel":
+        conn.sendall(b"HTTP/1.1 502 Error\r\nContent-Length: 0\r\n\r\n")
+        return False
+    conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+    return True
+
+
+def secure_connect(conn):
+    # 外层 TLS 到 HTTPS 代理，内层 TLS 数据只转发到固定的本机模拟服务。
+    trace.append("HTTPS")
+    with proxy_tls.wrap_socket(conn, server_side=True) as secured:
+        if not http_connect(secured):
+            return
+        with socket.create_connection(backend.server_address, timeout=5) as local:
+            while True:
+                ready = [secured] if secured.pending() else select.select([secured, local], [], [], 5)[0]
+                if not ready:
+                    return
+                for stream in ready:
+                    part = stream.recv(16384)
+                    if not part:
+                        return
+                    (local if stream is secured else secured).sendall(part)
+
+
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         conn = self.request
         conn.settimeout(5)
-        if self.server.is_proxy:
-            trace.append("CONNECT")
-            req = headers(conn)
-            if not req or req[0].split()[:2] != ["CONNECT", f"127.0.0.1:{origin.server_address[1]}"]:
-                return
-            if scenario == "407" or (scenario in ("login", "gui") and
-                                     "Proxy-Authorization: " + authorization not in req):
-                conn.sendall(b'HTTP/1.1 407 Auth\r\nProxy-Authenticate: Basic realm="test"\r\n'
-                             b'Content-Length: 0\r\n\r\n')
-                return
-            if scenario == "tunnel":
-                conn.sendall(b"HTTP/1.1 502 Error\r\nContent-Length: 0\r\n\r\n")
-                return
-            # 模拟 CONNECT 另一端的 Telegram TLS 服务，避免任何外网转发。
-            conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-        else:
-            trace.append("direct")
         try:
+            role = self.server.role
+            if role == "https":
+                return secure_connect(conn)
+            if role == "socks" and not socks_handshake(conn):
+                return
+            if role == "http" and not http_connect(conn):
+                return
+            if role == "direct":
+                trace.append("direct")
             with tls.wrap_socket(conn, server_side=True) as secured:
                 req = headers(secured)
                 if not req:
@@ -125,9 +205,9 @@ class Handler(socketserver.BaseRequestHandler):
             pass
 
 
-def server(is_proxy):
+def server(role):
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
-    srv.is_proxy = is_proxy
+    srv.role = role
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
@@ -147,11 +227,77 @@ def run(code, *args, mode="", no_token=False, env=None):
     result = subprocess.run([program, *args], cwd=work, env=child, capture_output=True,
                             encoding="utf-8", timeout=10)
     output = result.stdout + result.stderr
-    assert all(s not in output for s in (token, password, authorization, "/bot", proxy_url))
+    assert all(s not in output for s in (token, password, authorization, "/bot", proxy_url,
+                                         socks_address, "https://127.0.0.1:" + str(secure.server_address[1])))
     assert "leak" not in trace and "bad_target" not in trace
-    if result.returncode != code:
+    expected = code if isinstance(code, tuple) else (code,)
+    if result.returncode not in expected:
         raise AssertionError((args[0], mode, result.returncode, trace, output))
     return output
+
+
+def exercise_proxies():
+    local = {"TG_TEST_LOCALHOST": "1"}
+    credentials = {"TG_PROXY_USER": "local", "TG_PROXY_PASSWORD": password}
+    for scheme, address in (("socks5", "ip"), ("socks5h", "domain")):
+        url = scheme + "://" + socks_address
+        opts = ["-x", url, "--retry", "0"]
+        hop = ["SOCKS", address]
+        result = run(0, "check", *opts, env=local)
+        assert "代理隧道: 成功 " + scheme.upper() in result
+        assert trace == hop + hop + ["getMe"]
+        run(0, "list", "example", *opts, mode="login", env={**local, **credentials})
+        assert trace == hop + ["getStickerSet"]
+        run(3, "check", *opts, mode="login", env={**local, **credentials, "TG_PROXY_PASSWORD": "wrong"})
+        assert trace == ["SOCKS"]
+        run(3, "check", *opts, mode="login", env=local)
+        assert trace == ["SOCKS"]
+        run(3, "list", "example", *opts, mode="deny", env=local)
+        assert trace == hop
+        run(0, "list", "example", env={**local, "HTTPS_PROXY": url, "NO_PROXY": ""})
+        assert trace == hop + ["getStickerSet"]
+        run(0, "list", "example", "--no-proxy", env={"HTTPS_PROXY": url, "NO_PROXY": ""})
+        assert trace == ["direct", "getStickerSet"]
+        run(0, "list", "example", "-x", url, "--retry", "1", mode="rate", env=local)
+        assert trace == (hop + ["getStickerSet"]) * 2
+        config = work / (scheme + ".json")
+        config.write_text(json.dumps({"network": {"proxy_mode": "manual", "proxy_url": url}}))
+        run(0, "download", "example", "--config", str(config), "--select", "1",
+            "--output", scheme, env=local)
+        assert trace == hop + ["getStickerSet"] + hop + ["getFile"] + hop + ["1"]
+        assert (work / scheme / "example/001.webp").read_bytes() == samples[0]
+    run(2, "check", "-x", url, env={"TG_PROXY_USER": "x" * 256})
+    assert not trace
+    run(2, "check", "-x", url, env={"TG_PROXY_PASSWORD": password})
+    assert not trace
+    with socket.socket() as disabled:
+        disabled.bind(("127.0.0.1", 0))
+        for scheme in ("socks5", "socks5h"):
+            dead = f"{scheme}://127.0.0.1:{disabled.getsockname()[1]}"
+            run(3, "list", "example", "-x", dead, "--retry", "0")
+            assert not trace
+
+    url = "https://127.0.0.1:" + str(secure.server_address[1])
+    opts = ["-x", url, "--retry", "0"]
+    trust = {"TG_TEST_PROXY_CA": str(proxy_cert)}
+    report = run((0, 8), "check", *opts, env=trust)
+    if "不支持 HTTPS 代理" in report:
+        assert not trace
+        print("HTTPS proxy not supported by this libcurl")
+        return
+    assert "代理隧道: 成功 HTTPS" in report
+    assert trace == ["HTTPS", "CONNECT"] * 2 + ["getMe"]
+    run(0, "list", "example", *opts, mode="login", env={**trust, **credentials})
+    assert trace == ["HTTPS", "CONNECT", "getStickerSet"]
+    assert "407" in run(3, "list", "example", *opts, mode="407", env=trust)
+    assert trace == ["HTTPS", "CONNECT"]
+    # 以实际收到的 CONNECT 请求为界，区分两层证书验证失败。
+    assert "HTTPS 代理 TLS" in run(3, "check", *opts)
+    assert trace == ["HTTPS"], trace
+    result = run(3, "check", *opts, env={**trust, "TG_TEST_CA": str(proxy_cert)})
+    assert "证书" in result and "HTTPS 代理 TLS" not in result
+    assert trace == ["HTTPS", "CONNECT"], trace
+    print("HTTPS proxy and both TLS checks passed")
 
 
 def exercise():
@@ -283,7 +429,7 @@ def exercise():
 
 def make_certificate(cert, key):
     subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                    "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
                     "-keyout", str(key), "-out", str(cert)], check=True, stderr=subprocess.PIPE)
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -291,11 +437,18 @@ with tempfile.TemporaryDirectory() as tmp:
     cert, key = work / "cert.pem", work / "key.pem"
     make_certificate(cert, key)
     tls.load_cert_chain(cert, key)
-    origin, proxy = server(False), server(True)
+    proxy_cert, proxy_key = work / "proxy.pem", work / "proxy.key"
+    make_certificate(proxy_cert, proxy_key)
+    proxy_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    proxy_tls.load_cert_chain(proxy_cert, proxy_key)
+    origin, proxy = server("direct"), server("http")
+    socks, secure, backend = server("socks"), server("https"), server("backend")
+    socks_address = "127.0.0.1:" + str(socks.server_address[1])
     proxy_url = "http://127.0.0.1:" + str(proxy.server_address[1])
     try:
         if sys.argv[3:] == ["gui"]:
-            env = {"TG_PROXY_PASSWORD": password, "PATH": ""}
+            env = {"TG_PROXY_PASSWORD": password, "PATH": "",
+                   "TG_TEST_SOCKS": "socks5h://" + socks_address}
             render_tgs = os.getenv("TG_TEST_TGS") and os.getenv("TG_TEST_MEDIA")
             if render_tgs:
                 samples[1] = Path(__file__).with_name("alpha.tgs").read_bytes()
@@ -304,6 +457,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 env["TG_TEST_FFMPEG_DIR"] = str(Path(shutil.which("ffmpeg")).parent)
             run(0, "integration", mode="gui", env=env)
             assert "direct" not in trace and "getMe" in trace
+            assert trace[0] == "CONNECT" and trace.count("CONNECT") == 1
+            assert trace.count("SOCKS") == trace.count("domain") and "ip" not in trace, trace
+            for i, event in enumerate(trace):
+                if event not in ("CONNECT", "SOCKS", "domain"):
+                    assert trace[i - 2:i] == ["SOCKS", "domain"]
             assert "preview_webp" in trace and "preview_jpg" in trace
             assert "1" in trace and ("2" in trace) == bool(render_tgs) and "3" in trace
             folder = work / "中文 图包" / "example"
@@ -319,7 +477,8 @@ with tempfile.TemporaryDirectory() as tmp:
             assert not list(work.rglob("*.part"))
         else:
             exercise()
+            exercise_proxies()
     finally:
-        for service in (proxy, origin):
+        for service in (proxy, origin, socks, secure, backend):
             service.shutdown()
             service.server_close()

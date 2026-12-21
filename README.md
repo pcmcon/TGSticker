@@ -1,4 +1,4 @@
-# TGSticker 0.6.0-dev
+# TGSticker 0.6.1-dev
 
 TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两者共用同一个 C17 核心库，支持网络诊断、贴纸列表、原件下载、静态 WebP 转透明 PNG 和可选的 WebM 和 TGS 转换。离线批处理请使用命令行。
 
@@ -6,7 +6,7 @@ TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两�
 
 解压含 GUI 的便携包，双击 `tgsticker-gui.exe`。界面使用 Win32 Unicode 和系统控件，建议 Windows 10 1607 及以上版本。
 
-1. 在顶部输入贴纸链接或短名称。展开「网络设置」后可载入 JSON 配置，也可以直接选择自动代理、手动 HTTP 或强制直连。手动模式将用户名、密码与代理地址分开填写。换地址后需要重新填写代理凭据。
+1. 在顶部输入贴纸链接或短名称。展开「网络设置」后可载入 JSON 配置，也可以直接选择自动代理、手动代理或强制直连。手动模式按地址前缀识别协议，将用户名、密码与代理地址分开填写。换地址后需要重新填写代理凭据。
 2. 点击「测试连接」检查网络、代理隧道和 TLS。留空 Bot Token 会跳过认证。要解析贴纸包，请在密码框输入自己的 Token。GUI 不从环境变量自动填入凭据，不保存密码或 Token，也不会将配置写回磁盘。
 3. 点击「解析」或在链接框按 Enter。列表默认全选，点击缩略图、编号或复选框可切换勾选，也可以用全选、反选和清空。下载以复选框为准。更改链接或 Token 后需重新解析。
 4. 选择格式、同名策略和保存目录，再点击「下载选中」。建议使用「浏览」指定绝对路径。下载后的子目录使用贴纸包短名称。静态贴纸可导出透明 PNG。启用对应组件时，WebM 和 TGS 可选「动态 GIF」或「透明 PNG」。最长边、帧率和帧号留空即可使用默认值。混合包建议选「自动」。
@@ -29,7 +29,7 @@ TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两�
 
 ### WebM、TGS 转 GIF 和 PNG
 
-v0.6.0-dev Windows 便携包已启用 WebM 和 TGS 转换。请保留与主程序同目录的 `tg-render.exe`，这是内置的 TGS 渲染组件。TGS 提取 PNG 无需 FFmpeg。生成 GIF 和解码 WebM 需要另外安装 FFmpeg，包内不含 FFmpeg。使用带 libvpx-vp9、palettegen、paletteuse、GIF 和 PNG 编码器的 FFmpeg，已验证 8.1 Full Build。Windows 优先使用程序目录的 `ffmpeg.exe`，其次查找 PATH 中的本地绝对路径。Linux 和 macOS 使用 PATH。请仅使用可信的程序目录和 FFmpeg 来源。更改系统 PATH 后重新打开终端或 GUI。运行时无需 FFprobe。
+v0.6.1-dev Windows 便携包已启用 WebM 和 TGS 转换。请保留与主程序同目录的 `tg-render.exe`，这是内置的 TGS 渲染组件。TGS 提取 PNG 无需 FFmpeg。生成 GIF 和解码 WebM 需要另外安装 FFmpeg，包内不含 FFmpeg。使用带 libvpx-vp9、palettegen、paletteuse、GIF 和 PNG 编码器的 FFmpeg，已验证 8.1 Full Build。Windows 优先使用程序目录的 `ffmpeg.exe`，其次查找 PATH 中的本地绝对路径。Linux 和 macOS 使用 PATH。请仅使用可信的程序目录和 FFmpeg 来源。更改系统 PATH 后重新打开终端或 GUI。运行时无需 FFprobe。
 
 ```powershell
 .\tgsticker.exe convert ".\样本.webm" --format gif
@@ -88,15 +88,36 @@ try {
 
 可复制 config.example.json 为 config.json，使用 `--config ./config.json` 显式加载。相对路径按当前工作目录解释。命令行参数优先于配置，再使用内置默认值。配置必须是 UTF-8 JSON，最大 64 KiB，字段区分大小写，拒绝未知字段、重复字段和配置中的密码。
 
-`download.keep_original` 默认为 true，可用 `--keep-original` 或 `--no-keep-original` 覆盖。`download.on_conflict` 也适用于离线转换。离线 convert 默认采用 auto，`convert.static_format` 支持 png 和 original，`convert.animated_format` 支持 gif 和 original。离线选择 original 时直接跳过该类源文件。
+`download.keep_original` 默认为 true，可用 `--keep-original` 或 `--no-keep-original` 覆盖。`download.on_conflict` 也适用于离线转换。离线 convert 默认采用 auto，`convert.static_format` 支持 png 和 original，`convert.animated_format` 支持 gif、png 和 original。离线选择 original 时直接跳过该类源文件。
 
 | 模式 | 选择方式 | 行为 |
 | --- | --- | --- |
 | auto | 默认 | 沿用 libcurl 的 HTTPS_PROXY、ALL_PROXY、NO_PROXY 等环境规则，不读取 Windows PAC |
-| manual | `-x http://127.0.0.1:7890` 或 `--proxy` | HTTP CONNECT，覆盖 NO_PROXY，代理失败即终止 |
+| manual | `-x http://127.0.0.1:7890` 或 `--proxy` | 所有请求使用指定代理，覆盖 NO_PROXY，代理失败时禁止直连 |
 | direct | `--no-proxy` | 忽略环境代理，强制直连 |
 
-手动代理必须给出端口。支持域名、IPv4、方括号 IPv6。7890 只是示例。配置手动代理时同时设置 network.proxy_mode 为 manual 及 network.proxy_url。不要把用户名和密码写在地址中。手动 HTTP Basic 认证通过 TG_PROXY_USER、TG_PROXY_PASSWORD 单独传入，只在可信的本机代理或受保护的网络中使用。HTTP 代理到客户端这一段的代理认证信息没有 TLS 保护。
+### 手动代理
+
+在 GUI 的「网络设置」选择「手动代理」，或通过 CLI 的 `-x` 指定地址。也可以在配置文件中将 `network.proxy_mode` 设为 `manual`，在 `network.proxy_url` 填写同样的地址。协议前缀使用小写，主机可填写域名、IPv4 或方括号括起的 IPv6。端口必填，取值 1–65535。
+
+| 协议 | 示例地址 | 工作方式 |
+|---|---|---|
+| HTTP | `http://127.0.0.1:7890` | 使用 HTTP CONNECT 建立隧道 |
+| HTTPS | `https://proxy.example.com:8443` | 先验证代理证书，再建立 CONNECT 隧道并验证 Telegram 证书 |
+| SOCKS5 | `socks5://127.0.0.1:1080` | 本机解析目标域名，将 IP 发给代理 |
+| SOCKS5H | `socks5h://[::1]:1080` | 将目标域名交给代理解析 |
+
+如果本机无法解析 Telegram 域名，而代理可以解析，选 SOCKS5H。使用域名指定代理时，本机仍需解析代理自身的地址。HTTPS 代理要求 libcurl 支持该能力，缺失时返回 8。Windows 便携包已验证支持。各协议在访问 Telegram 时均保留目标 HTTPS 证书及主机名检查。
+
+以下端口只是示例，请按本机代理设置替换。无 Token 时可用 `check` 测试连接、代理隧道和 TLS。手动模式的检查结果会显示代理协议。
+
+```powershell
+.\tgsticker.exe check -x socks5h://127.0.0.1:1080
+.\tgsticker.exe check -x socks5://127.0.0.1:1080
+.\tgsticker.exe download example -x http://127.0.0.1:7890 --format auto
+```
+
+认证信息请通过 GUI 独立输入框或 CLI 环境变量 `TG_PROXY_USER`、`TG_PROXY_PASSWORD` 提供，禁止写入代理 URL 或配置文件。HTTP 和 HTTPS 代理使用 Basic 认证，SOCKS5 和 SOCKS5H 支持免认证及用户名密码认证，用户名和密码各不超过 255 字节。使用 HTTP 或 SOCKS 代理时，代理凭据本身没有 TLS 保护，只在可信的本机或受保护的网络上使用。更换 GUI 代理地址会清空两项凭据。
 
 `--connect-timeout` 默认 10 秒，`--timeout` 默认每次传输 60 秒，两者取值 1～86400。`--retry` 默认 3 次，取值 0～10。遇到 429 按 retry_after 等待，超过 300 秒时报告限流并停止该请求的重试。当前 `--concurrency` 仅支持 1。单次 API 响应上限 2 MiB，单个原件 20 MiB，串行下载在内存中检查文件头后再写入同目录临时文件。
 
@@ -157,12 +178,12 @@ cmake -P cmake/rlottie.cmake
 cmake -S . -B build-tgs -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DTG_ENABLE_TGS=ON
 cmake --build build-tgs
 ctest --test-dir build-tgs --output-on-failure
-cmake --install build-tgs --prefix dist/TGSticker-0.6.0-dev-win64 --strip
+cmake --install build-tgs --prefix dist/TGSticker-0.6.1-dev-win64 --strip
 ```
 
 只需 WebM 时跳过第一条命令并设置 `-DTG_ENABLE_TGS=OFF`。启用 TGS 时需要开启动画并准备同一工具链的 C++ 编译器。依赖脚本从 [Samsung/rlottie](https://github.com/Samsung/rlottie) 获取固定提交，校验 SHA-256，关闭模块、线程和缓存，移除图片加载代码。静态库安装在 `build-deps/rlottie-prefix/`，只链接到独立渲染器。随包许可见 `licenses/rlottie/`。离线构建可将脚本指定的源码压缩包预先放在 `build-deps/` 下。
 
-GUI 开关独立。无桌面环境使用 `-DTG_BUILD_GUI=OFF`。构建无需 FFmpeg。可选的 `-DTG_TEST_MEDIA=ON` 添加真实媒体验收，需要 Python 3.9+、FFmpeg 和 FFprobe。与 GUI、TG_TEST_HTTPS 一起启用时 WebM 版有 54 项测试，同时启用 TGS 时有 57 项。
+GUI 开关独立。无桌面环境使用 `-DTG_BUILD_GUI=OFF`。构建无需 FFmpeg。可选的 `-DTG_TEST_MEDIA=ON` 添加真实媒体验收，需要 Python 3.9+、FFmpeg 和 FFprobe。与 GUI、TG_TEST_HTTPS 一起启用时 WebM 版有 63 项测试，同时启用 TGS 时有 66 项。
 
 ### Linux 和 macOS
 
@@ -177,7 +198,7 @@ ctest --test-dir build --output-on-failure
 
 ### 测试与学习
 
-默认 46 项离线测试不需要账号。启用 GUI 后增加隐藏窗口测试 gui.window。可选的 TG_TEST_HTTPS 会运行 local.https，启用 GUI 时还会运行 gui.https。测试服务需要开发机上的 Python 3.9+ 和支持 -addext 的 OpenSSL 命令行。它只使用本机回环地址、临时证书和虚构凭据。生产程序不接受测试端点或测试 CA。若 OpenSSL 不在 PATH，请附加 `-DTG_OPENSSL=完整可执行文件路径`。
+默认 55 项离线测试不需要账号。启用 GUI 后增加隐藏窗口测试 gui.window。可选的 TG_TEST_HTTPS 会运行 local.https，启用 GUI 时还会运行 gui.https。测试服务需要开发机上的 Python 3.9+ 和支持 -addext 的 OpenSSL 命令行。它只使用本机回环地址、临时证书和虚构凭据。生产程序不接受测试端点或测试 CA。若 OpenSSL 不在 PATH，请附加 `-DTG_OPENSSL=完整可执行文件路径`。
 
 ```powershell
 cmake -S . -B build -DTG_TEST_HTTPS=ON
@@ -185,4 +206,4 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-验证环境为 Windows 11 x64、MinGW-w64 GCC 16.2.0、CMake 4.4.4、Ninja 1.13.2。GUI 版可在上述 build-gui 和 build-gui-release 目录分别启用 `-DTG_TEST_HTTPS=ON` 运行全部 49 项测试。Release 测试构建额外启用 GCC 的 `-Werror -fanalyzer`。未使用真实账号联调，未实测其他系统、编译器或物理多显示器。源码仓库还包含 [学习指南](docs/LEARNING.md) 和 [开发任务书](TGSticker-Codex.md)。
+验证环境为 Windows 11 x64、MinGW-w64 GCC 16.2.0、CMake 4.4.4、Ninja 1.13.2。GUI 版可在上述 build-gui 和 build-gui-release 目录分别启用 `-DTG_TEST_HTTPS=ON` 运行全部 58 项测试。Release 测试构建额外启用 GCC 的 `-Werror -fanalyzer`。未使用真实账号联调，未实测其他系统、编译器或物理多显示器。源码仓库还包含 [学习指南](docs/LEARNING.md) 和 [开发任务书](TGSticker-Codex.md)。

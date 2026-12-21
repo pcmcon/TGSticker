@@ -48,8 +48,8 @@ bool create_controls(gui_state *s)
     control(w, ID_TEST, WC_BUTTONW, L"测试连接", BS_PUSHBUTTON);
     control(w, ID_IMPORT, WC_BUTTONW, L"载入配置…", BS_PUSHBUTTON);
     control(w, ID_PROXY_LABEL, WC_STATICW, L"代理", SS_CENTERIMAGE);
-    combo(w, ID_MODE, L"自动（环境变量）", L"手动 HTTP", L"强制直连");
-    control(w, ID_ADDRESS, WC_EDITW, L"http://主机:端口", ES_AUTOHSCROLL);
+    combo(w, ID_MODE, L"自动（环境变量）", L"手动代理", L"强制直连");
+    control(w, ID_ADDRESS, WC_EDITW, L"例如 socks5h://主机:端口", ES_AUTOHSCROLL);
     control(w, ID_USER, WC_EDITW, L"代理用户名", ES_AUTOHSCROLL);
     control(w, ID_PASSWORD, WC_EDITW, L"代理密码", ES_PASSWORD | ES_AUTOHSCROLL);
     control(w, ID_PROXY_HINT, WC_STATICW, L"", SS_CENTERIMAGE | SS_ENDELLIPSIS);
