@@ -38,6 +38,7 @@ static void apply_config(gui_state *s)
     SetDlgItemTextW(w, ID_OUTPUT, text);
     from_utf8(s->config.proxy, text, 4096);
     SetDlgItemTextW(w, ID_ADDRESS, text);
+    SendDlgItemMessageW(w, ID_PARALLEL, CB_SETCURSEL, s->config.concurrency - 1, 0);
     SendDlgItemMessageW(w, ID_MODE, CB_SETCURSEL, s->config.mode, 0);
     SendDlgItemMessageW(w, ID_CONFLICT, CB_SETCURSEL, s->config.conflict, 0);
     CheckDlgButton(w, ID_KEEP, s->config.keep_original ? BST_CHECKED : BST_UNCHECKED);
@@ -120,6 +121,7 @@ static const wchar_t *prepare(gui_state *s, gui_job *job)
     HWND w = s->window;
     job->window = w;
     job->config = s->config;
+    job->config.concurrency = (unsigned)(SendDlgItemMessageW(w, ID_PARALLEL, CB_GETCURSEL, 0, 0) + 1);
     job->config.mode = (tg_proxy_mode)SendDlgItemMessageW(w, ID_MODE, CB_GETCURSEL, 0, 0);
     if (!get_text(w, ID_TOKEN, job->token, sizeof(job->token))) return L"Token 过长或编码无效。";
     if (job->kind != JOB_CHECK && !*job->token) {

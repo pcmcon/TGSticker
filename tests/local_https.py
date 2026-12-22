@@ -26,6 +26,29 @@ scenario = ""
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 
 
+class BatchProbe:
+    def __init__(self, width):
+        self.width = width
+        self.barrier = threading.Barrier(width, timeout=4)
+        self.lock = threading.Lock()
+        self.active = self.peak = 0
+        self.completed = []
+        self.release = {phase: threading.Event() for phase in ("path", "body")}
+
+    def arrive(self, phase, number):
+        with self.lock:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+        self.barrier.wait()
+        if self.width > 1 and number == "1":
+            assert self.release[phase].wait(3)
+        with self.lock:
+            self.completed.append((phase, number))
+            self.active -= 1
+        if number == "2":
+            self.release[phase].set()
+
+
 def response(target):
     parsed = urlsplit(target)
     method = parsed.path.rsplit("/", 1)[-1]
@@ -43,7 +66,12 @@ def response(target):
             return 429, {"parameters": {"retry_after": 1}}
         stickers = [dict(file_id=str(i), width=512, height=400 + i,
                          is_animated=i == 2, is_video=i == 3) for i in (1, 2, 3)]
+        if scenario == "batch":
+            stickers = [dict(stickers[0], file_id=str(i)) for i in range(1, 17)]
         if scenario == "gui":
+            if parsed.query == "name=busy":
+                for item in stickers:
+                    item["file_id"] = "busy" + item["file_id"]
             if parsed.query == "name=slow":
                 time.sleep(1)
             stickers[0]["thumbnail"] = {"file_id": "preview_webp"}
@@ -53,8 +81,29 @@ def response(target):
         if scenario == "rate_block":
             return 200, {"ok": False, "error_code": 429, "parameters": {"retry_after": 600}}
         number = parsed.query.split("=")[-1]
+        if scenario == "gui" and number.startswith("busy"):
+            time.sleep(2)
+        if scenario == "batch":
+            probe.arrive("path", number)
+        if scenario in ("limited", "retry", "denied"):
+            events.append((number, time.monotonic()))
+            if number == "2" and scenario == "denied":
+                return 401, {}
+            if number == "2" and sum(n == "2" for n, _ in events) == 1:
+                return 429, {"parameters": {"retry_after": 1}}
         path = "../escape" if scenario == "unsafe" else "stickers/" + number
         return 200, {"ok": True, "result": {"file_path": path}}
+    if scenario == "batch":
+        probe.arrive("body", method)
+        return 200, samples[0] + method.encode()
+    if scenario == "body_retry":
+        events.append((method, time.monotonic()))
+        if trace.count(method) == 1 and method in ("1", "2"):
+            if method == "1":
+                return 503, {}
+            return 200, {"ok": False, "error_code": 429, "parameters": {"retry_after": 1}}
+    if scenario == "retry":
+        events.append(("body", time.monotonic()))
     if method == "preview_webp":
         return 200, samples[0]
     if method == "preview_jpg":
@@ -139,7 +188,7 @@ def http_connect(conn):
     trace.append("CONNECT")
     if req[0].split()[:2] != ["CONNECT", f"127.0.0.1:{origin.server_address[1]}"]:
         return False
-    if scenario == "407" or (scenario in ("login", "gui") and
+    if (scenario == "batch407" and "getStickerSet" in trace) or scenario == "407" or (scenario in ("login", "gui") and
                              "Proxy-Authorization: " + authorization not in req):
         conn.sendall(b'HTTP/1.1 407 Auth\r\nProxy-Authenticate: Basic realm="test"\r\n'
                      b'Content-Length: 0\r\n\r\n')
@@ -206,6 +255,7 @@ class Handler(socketserver.BaseRequestHandler):
 
 
 def server(role):
+    socketserver.ThreadingTCPServer.request_queue_size = 32
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
     srv.role = role
     srv.daemon_threads = True
@@ -266,6 +316,9 @@ def exercise_proxies():
             "--output", scheme, env=local)
         assert trace == hop + ["getStickerSet"] + hop + ["getFile"] + hop + ["1"]
         assert (work / scheme / "example/001.webp").read_bytes() == samples[0]
+        run(0, "download", "example", "--config", str(config), "--concurrency", "2",
+            "--output", scheme, env=local)
+        assert trace.count("SOCKS") == 5 and trace.count(hop[-1]) == 5 and "direct" not in trace
     run(2, "check", "-x", url, env={"TG_PROXY_USER": "x" * 256})
     assert not trace
     run(2, "check", "-x", url, env={"TG_PROXY_PASSWORD": password})
@@ -291,6 +344,8 @@ def exercise_proxies():
     assert trace == ["HTTPS", "CONNECT", "getStickerSet"]
     assert "407" in run(3, "list", "example", *opts, mode="407", env=trust)
     assert trace == ["HTTPS", "CONNECT"]
+    run(0, "download", "example", *opts, "--output", "secure", "--concurrency", "3", env=trust)
+    assert trace.count("HTTPS") == trace.count("CONNECT") == 7 and "direct" not in trace
     # 以实际收到的 CONNECT 请求为界，区分两层证书验证失败。
     assert "HTTPS 代理 TLS" in run(3, "check", *opts)
     assert trace == ["HTTPS"], trace
@@ -298,6 +353,57 @@ def exercise_proxies():
     assert "证书" in result and "HTTPS 代理 TLS" not in result
     assert trace == ["HTTPS", "CONNECT"], trace
     print("HTTPS proxy and both TLS checks passed")
+
+
+def exercise_batches():
+    global probe, events
+    config = work / "parallel.json"
+    config.write_text(json.dumps({"network": {"concurrency": 9}}))
+    run(2, "download", "example", "--config", str(config))
+    assert not trace
+    config.write_text(json.dumps({"network": {"concurrency": 4}}))
+    for width in (1, 2, 4, 8):
+        probe = BatchProbe(width)
+        folder = "batch" + str(width)
+        args = [] if width == 4 else ["--concurrency", str(width)]
+        output = run(0, "download", "example", "-x", proxy_url, "--config", str(config),
+                     "--output", folder, *args, mode="batch")
+        assert probe.peak == width and probe.active == 0
+        assert len(probe.completed) == 32 and trace.count("CONNECT") == 33 and "direct" not in trace
+        if width > 1:
+            for phase in ("path", "body"):
+                assert probe.completed.index((phase, "2")) < probe.completed.index((phase, "1"))
+        for i in range(1, 17):
+            assert (work / folder / "example" / f"{i:03}.webp").read_bytes() == samples[0] + str(i).encode()
+        assert output.index("[001]") < output.index("[002]") < output.index("[016]")
+    args = ["download", "example", "-x", proxy_url, "--concurrency", "2", "--output", "limits"]
+    for mode, code in (("limited", 5), ("denied", 4), ("batch407", 3)):
+        events = []
+        output = run(code, *args, "--retry", "0", mode=mode)
+        assert "direct" not in trace and not list((work / "limits").rglob("*.*"))
+        if mode != "batch407":
+            assert "[002]" in output and all(n != "3" for n, _ in events)
+        else:
+            assert "407" in output and "getFile" not in trace
+    events = []
+    run(0, *args, "--retry", "1", mode="retry")
+    start, retried = [t for number, t in events if number == "2"]
+    assert retried - start >= .99 and min(t for n, t in events if n == "body") >= retried
+    assert trace.count("getFile") == 4
+    run(0, *args)
+    assert trace == ["CONNECT", "getStickerSet"]
+    events = []
+    run(0, *args, "--retry", "1", "--on-conflict", "overwrite", mode="body_retry")
+    assert trace.count("getFile") == 3 and trace.count("3") == 1
+    limited = next(t for n, t in events if n == "2")
+    for n in ("1", "2"):
+        first, second = [t for number, t in events if number == n]
+        assert second - limited >= .99
+    run(7, *args, "--on-conflict", "overwrite", mode="bad_file")
+    assert (work / "limits/example/002.tgs").read_bytes() == samples[1]
+    run(0, *args, "--on-conflict", "rename")
+    assert len(list((work / "limits/example").iterdir())) == 6
+    assert not list(work.rglob("*.part"))
 
 
 def exercise():
@@ -459,9 +565,9 @@ with tempfile.TemporaryDirectory() as tmp:
             assert "direct" not in trace and "getMe" in trace
             assert trace[0] == "CONNECT" and trace.count("CONNECT") == 1
             assert trace.count("SOCKS") == trace.count("domain") and "ip" not in trace, trace
-            for i, event in enumerate(trace):
-                if event not in ("CONNECT", "SOCKS", "domain"):
-                    assert trace[i - 2:i] == ["SOCKS", "domain"]
+            # SOCKS5H 连接测试只建隧道，其他隧道一一对应请求，握手顺序可交错。
+            assert trace.count("domain") == 1 + sum(e not in ("CONNECT", "SOCKS", "domain") for e in trace), trace
+            assert not list((work / "取消").rglob("*.*"))
             assert "preview_webp" in trace and "preview_jpg" in trace
             assert "1" in trace and ("2" in trace) == bool(render_tgs) and "3" in trace
             folder = work / "中文 图包" / "example"
@@ -476,6 +582,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert gif.startswith(b"GIF89a\x20\x00\x10\x00")
             assert not list(work.rglob("*.part"))
         else:
+            exercise_batches()
             exercise()
             exercise_proxies()
     finally:

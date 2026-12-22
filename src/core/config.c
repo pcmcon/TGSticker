@@ -126,8 +126,8 @@ const char *tg_config_validate(const tg_config *c)
         return "未知的代理模式。";
     }
     if (!c->connect_timeout || !c->timeout || c->connect_timeout > 86400 ||
-        c->timeout > 86400 || c->retries > 10 || !c->concurrency) {
-        return "超时范围为 1–86400 秒，重试 0–10 次，并发数需为正整数。";
+        c->timeout > 86400 || c->retries > 10 || !c->concurrency || c->concurrency > TG_MAX_CONCURRENCY) {
+        return "超时范围为 1–86400 秒，重试 0–10 次，并发数 1–8。";
     }
     if (!c->output[0]) return "输出目录不能为空。";
     if (c->mode == TG_MANUAL && !*c->proxy) return "手动模式需要代理地址。";

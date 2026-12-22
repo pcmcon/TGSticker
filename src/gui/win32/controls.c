@@ -45,6 +45,13 @@ bool create_controls(gui_state *s)
     control(w, ID_SETTINGS, WC_BUTTONW, L"收起设置", BS_PUSHBUTTON);
     control(w, ID_TOKEN_LABEL, WC_STATICW, L"Bot Token", SS_CENTERIMAGE);
     control(w, ID_TOKEN, WC_EDITW, L"输入机器人 Token，仅在本次运行中使用", ES_PASSWORD | ES_AUTOHSCROLL);
+    control(w, ID_PARALLEL_LABEL, WC_STATICW, L"下载并发", SS_CENTERIMAGE);
+    HWND parallel = control(w, ID_PARALLEL, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL);
+    for (int i = 1; i <= TG_MAX_CONCURRENCY; ++i) {
+        wchar_t number[12];
+        swprintf(number, 12, L"%d", i);
+        SendMessageW(parallel, CB_ADDSTRING, 0, (LPARAM)number);
+    }
     control(w, ID_TEST, WC_BUTTONW, L"测试连接", BS_PUSHBUTTON);
     control(w, ID_IMPORT, WC_BUTTONW, L"载入配置…", BS_PUSHBUTTON);
     control(w, ID_PROXY_LABEL, WC_STATICW, L"代理", SS_CENTERIMAGE);
@@ -127,7 +134,9 @@ void layout(gui_state *s)
     }
     if (s->expanded) {
         place(s, ID_TOKEN_LABEL, 16, y, 78, 27);
-        place(s, ID_TOKEN, left, y + 1, right - left - 200, 25);
+        place(s, ID_TOKEN, left, y + 1, right - left - 330, 25);
+        place(s, ID_PARALLEL_LABEL, right - 322, y, 66, 27);
+        place(s, ID_PARALLEL, right - 254, y + 1, 54, 220);
         place(s, ID_TEST, right - 192, y, 88, 28);
         place(s, ID_IMPORT, right - 96, y, 96, 28);
         y += 36;

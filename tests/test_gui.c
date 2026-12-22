@@ -106,6 +106,8 @@ static int smoke(gui_state *s, bool capture)
     CHECK(GetWindowTextLengthW(GetDlgItem(w, ID_USER)) == 0);
     choose(w, ID_MODE, TG_DIRECT);
     CHECK(!IsWindowEnabled(GetDlgItem(w, ID_PASSWORD)));
+    CHECK(SendDlgItemMessageW(w, ID_PARALLEL, CB_GETCURSEL, 0, 0) == 0);
+    choose(w, ID_PARALLEL, 1);
     SetDlgItemTextW(w, ID_LINK, L"example");
     click(w, ID_PARSE);
     CHECK(!s->job && contains(w, L"Token"));
@@ -199,6 +201,8 @@ static int integration(gui_state *s)
     CHECK(s->job && pump(s, 4000));
     CHECK(contains(w, L"认证：通过") && contains(w, L"SOCKS5H"));
 
+    CHECK(SendDlgItemMessageW(w, ID_PARALLEL, CB_GETCURSEL, 0, 0) == 0);
+    choose(w, ID_PARALLEL, 1);
     SetDlgItemTextW(w, ID_LINK, L"example");
     click(w, ID_PARSE);
     CHECK(s->job && pump(s, 4000));
@@ -208,7 +212,8 @@ static int integration(gui_state *s)
     choose(w, ID_FORMAT, 1);
     SetDlgItemTextW(w, ID_OUTPUT, L"中文 图包");
     click(w, ID_DOWNLOAD);
-    CHECK(s->job && pump(s, 4000));
+    CHECK(s->job && s->job->config.concurrency == 2 && !IsWindowEnabled(GetDlgItem(w, ID_PARALLEL)));
+    CHECK(pump(s, 4000));
 #ifdef TG_ENABLE_ANIMATION
     CHECK(contains(w, L"已保存 1") && contains(w, L"FFmpeg") && contains(w, L"PATH"));
 #else
@@ -239,8 +244,16 @@ static int integration(gui_state *s)
     CHECK(s->job && !pump(s, 100));
     click(w, ID_CANCEL);
     CHECK(pump(s, 3000) && contains(w, L"已取消"));
+    SetDlgItemTextW(w, ID_LINK, L"busy");
     click(w, ID_PARSE);
-    CHECK(s->job && !pump(s, 100));
+    CHECK(s->job && pump(s, 4000));
+    SetDlgItemTextW(w, ID_OUTPUT, L"取消");
+    click(w, ID_DOWNLOAD);
+    CHECK(s->job && !pump(s, 300));
+    click(w, ID_CANCEL);
+    CHECK(pump(s, 1500) && contains(w, L"已取消"));
+    click(w, ID_DOWNLOAD);
+    CHECK(s->job && !pump(s, 300));
     SendMessageW(w, WM_CLOSE, 0, 0);
     CHECK(s->closing && pump(s, 3000));
     CHECK(!IsWindow(w));

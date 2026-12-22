@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TGSticker VERSION 0.6.1 LANGUAGES C)
+project(TGSticker VERSION 0.6.2 LANGUAGES C)
 
 option(TG_BUILD_GUI "Build the Win32 GUI" OFF)
 option(TG_ENABLE_ANIMATION "Enable animation conversion" OFF)

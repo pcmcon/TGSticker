@@ -1,4 +1,4 @@
-# TGSticker 0.6.1-dev
+# TGSticker 0.6.2-dev
 
 TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两者共用同一个 C17 核心库，支持网络诊断、贴纸列表、原件下载、静态 WebP 转透明 PNG 和可选的 WebM 和 TGS 转换。离线批处理请使用命令行。
 
@@ -29,7 +29,7 @@ TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两�
 
 ### WebM、TGS 转 GIF 和 PNG
 
-v0.6.1-dev Windows 便携包已启用 WebM 和 TGS 转换。请保留与主程序同目录的 `tg-render.exe`，这是内置的 TGS 渲染组件。TGS 提取 PNG 无需 FFmpeg。生成 GIF 和解码 WebM 需要另外安装 FFmpeg，包内不含 FFmpeg。使用带 libvpx-vp9、palettegen、paletteuse、GIF 和 PNG 编码器的 FFmpeg，已验证 8.1 Full Build。Windows 优先使用程序目录的 `ffmpeg.exe`，其次查找 PATH 中的本地绝对路径。Linux 和 macOS 使用 PATH。请仅使用可信的程序目录和 FFmpeg 来源。更改系统 PATH 后重新打开终端或 GUI。运行时无需 FFprobe。
+v0.6.2-dev Windows 便携包已启用 WebM 和 TGS 转换。请保留与主程序同目录的 `tg-render.exe`，这是内置的 TGS 渲染组件。TGS 提取 PNG 无需 FFmpeg。生成 GIF 和解码 WebM 需要另外安装 FFmpeg，包内不含 FFmpeg。使用带 libvpx-vp9、palettegen、paletteuse、GIF 和 PNG 编码器的 FFmpeg，已验证 8.1 Full Build。Windows 优先使用程序目录的 `ffmpeg.exe`，其次查找 PATH 中的本地绝对路径。Linux 和 macOS 使用 PATH。请仅使用可信的程序目录和 FFmpeg 来源。更改系统 PATH 后重新打开终端或 GUI。运行时无需 FFprobe。
 
 ```powershell
 .\tgsticker.exe convert ".\样本.webm" --format gif
@@ -62,7 +62,7 @@ v0.6.1-dev Windows 便携包已启用 WebM 和 TGS 转换。请保留与主程�
 $env:TG_BOT_TOKEN = Read-Host "Bot Token" -MaskInput
 try {
     .\tgsticker.exe list https://t.me/addstickers/example
-    .\tgsticker.exe download example --select "1,3-5" --format original --output ".\我的贴纸"
+    .\tgsticker.exe download example --select "1,3-5" --concurrency 4 --format original --output ".\我的贴纸"
     .\tgsticker.exe download example --format png --no-keep-original --output ".\透明 PNG"
 } finally {
     Remove-Item Env:TG_BOT_TOKEN -ErrorAction SilentlyContinue
@@ -119,7 +119,15 @@ try {
 
 认证信息请通过 GUI 独立输入框或 CLI 环境变量 `TG_PROXY_USER`、`TG_PROXY_PASSWORD` 提供，禁止写入代理 URL 或配置文件。HTTP 和 HTTPS 代理使用 Basic 认证，SOCKS5 和 SOCKS5H 支持免认证及用户名密码认证，用户名和密码各不超过 255 字节。使用 HTTP 或 SOCKS 代理时，代理凭据本身没有 TLS 保护，只在可信的本机或受保护的网络上使用。更换 GUI 代理地址会清空两项凭据。
 
-`--connect-timeout` 默认 10 秒，`--timeout` 默认每次传输 60 秒，两者取值 1～86400。`--retry` 默认 3 次，取值 0～10。遇到 429 按 retry_after 等待，超过 300 秒时报告限流并停止该请求的重试。当前 `--concurrency` 仅支持 1。单次 API 响应上限 2 MiB，单个原件 20 MiB，串行下载在内存中检查文件头后再写入同目录临时文件。
+`--connect-timeout` 默认 10 秒，`--timeout` 默认每次传输 60 秒，两者取值 1～86400。`--retry` 默认 3 次，取值 0～10。遇到 429 按 retry_after 等待，超过 300 秒时报告限流并停止该请求的重试。单次 API 响应上限 2 MiB，单个原件 20 MiB。
+
+### 并发下载
+
+CLI 使用 `--concurrency 4`，JSON 使用 `network.concurrency`，GUI 在「网络设置 → 下载并发」中选择。范围 1～8，默认 1。命令行参数覆盖配置文件。此设置仅影响下载贴纸，列表、缩略图、连接测试和离线转换不受影响。
+
+程序按批并发获取文件路径和原件，整批网络请求结束后按原编号逐张转换、保存并报告进度。慢请求会让同批进度暂时停住。并发 8 时原件数据最多占 160 MiB，网络库、解码和子进程还需额外内存。内存有限或频繁触发限流时可调低并发数。
+
+遇到 429 时，程序先等待已发出的请求结束，再按本轮最长等待时间重试失败项。限流重试耗尽、认证失败或网络故障无法恢复时，停止后续批次并丢弃当前批尚未提交的数据。之前已保存的文件保留，可用默认跳过策略重新下载。
 
 ## 退出码与排错
 
@@ -178,7 +186,7 @@ cmake -P cmake/rlottie.cmake
 cmake -S . -B build-tgs -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DTG_ENABLE_TGS=ON
 cmake --build build-tgs
 ctest --test-dir build-tgs --output-on-failure
-cmake --install build-tgs --prefix dist/TGSticker-0.6.1-dev-win64 --strip
+cmake --install build-tgs --prefix dist/TGSticker-0.6.2-dev-win64 --strip
 ```
 
 只需 WebM 时跳过第一条命令并设置 `-DTG_ENABLE_TGS=OFF`。启用 TGS 时需要开启动画并准备同一工具链的 C++ 编译器。依赖脚本从 [Samsung/rlottie](https://github.com/Samsung/rlottie) 获取固定提交，校验 SHA-256，关闭模块、线程和缓存，移除图片加载代码。静态库安装在 `build-deps/rlottie-prefix/`，只链接到独立渲染器。随包许可见 `licenses/rlottie/`。离线构建可将脚本指定的源码压缩包预先放在 `build-deps/` 下。

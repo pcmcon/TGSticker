@@ -51,11 +51,11 @@ CLI 第一次调用 `tg_parse_selection()` 时传入空的输出指针。此时�
 
 `execute()` 向 `tg_open()` 传入配置和回调。会话借用配置，配置的生命周期必须覆盖所有请求。跟进 [telegram.c](../src/core/telegram.c) 中的 `tg_get_set()`，它经由 `api()` 请求贴纸列表。cJSON 把响应解析成一棵树。程序复制需要保留的字段，再释放整棵树。此后访问贴纸列表不会引用已释放的 JSON 内存。
 
-[http.c](../src/core/http.c) 的 `tg_http()` 负责组装请求和控制重试。`configure()` 每次重置句柄后重新设置代理和 TLS。接收回调可能被调用多次，注意它如何根据剩余容量拒绝过大的响应。失败由 HTTP 层释放缓冲区，成功则交给调用方。调试时避免记录含凭据的请求地址。
+[http.c](../src/core/http.c) 的 `tg_http()` 通过 `prepare()` 组装单个请求并控制重试。`configure()` 每次重置句柄后重新设置代理和 TLS。接收回调可能被调用多次，注意它如何根据剩余容量拒绝过大的响应。失败由 HTTP 层释放缓冲区，成功则交给调用方。调试时避免记录含凭据的请求地址。
 
 ## 6. 跟踪每张贴纸如何保存
 
-[download.c](../src/core/download.c) 的 `tg_download()` 根据实际总数生成布尔数组。选中第 3 张时保留原编号 003。已有文件按策略跳过，其他情况调用 `tg_fetch()` 获取文件路径和原始字节。远端路径只用于请求，本地文件名由列表编号和媒体类型构成。
+[download.c](../src/core/download.c) 的 `tg_download()` 根据实际总数生成布尔数组。选中第 3 张时保留原编号 003。已有文件按策略跳过，其他情况调用 `tg_fetch_batch()` 获取文件路径和原始字节。远端路径只用于请求，本地文件名由列表编号和媒体类型构成。
 
 [files.c](../src/platform/files.c) 的 `tg_save()` 独占创建同目录临时文件，写入并关闭，检查取消标记，最后才提交。查看 [test_files.c](../tests/test_files.c) 中的回调，观察如何模拟最晚一次取消并验证旧成品仍在。下载结束后依次释放原件缓冲区、选择数组、贴纸列表和网络句柄。
 
@@ -151,3 +151,15 @@ git status --short
 3. 每次请求都会重置句柄，`configure()` 要重新设置代理类型、认证、TLS 和 `CURLOPT_NOPROXY`。这里的空字符串表示不允许环境中的 NO_PROXY 绕过手动代理。强制直连时设置的却是 `CURLOPT_PROXY` 为空，两者作用不同。
 4. HTTP 和 HTTPS 代理通过 CONNECT 建立隧道。HTTPS 代理还有一层独立的证书校验。SOCKS5 握手不返回 HTTP 状态码，不能只看 CONNECT 200。手动 SOCKS 隧道经过目标 TLS 验证后可确定连接成功。CLI 与 GUI 从同一个 `tg_check_report` 读取结果。
 5. 打开 [local_https.py](../tests/local_https.py) 的 `exercise_proxies()`。它给两种 SOCKS 模式使用同一个 localhost 目标。观察 `socks_handshake()` 中的地址类型，SOCKS5 发送回环 IP，SOCKS5H 发送域名。HTTPS 代理测试使用两张不同的临时证书，分别验证在发出 CONNECT 前和发出 Telegram 请求前拒绝错误证书。测试不会访问 Telegram。
+
+## 第六阶段 6.2  并发下载如何保留原始编号
+
+以 `tgsticker download example --select 1,3-5 --concurrency 2` 为例。假定输出目录为空，第一批处理 001、003，第二批处理 004、005。
+
+1. [download.c](../src/core/download.c) 的 `tg_download()` 依次填充两个数组。`plans[i]` 记录原编号和输出格式，`requests[i]` 保存同一项的请求与响应。数组下标只代表本批中的位置。已存在且应跳过的项不填 `value`，不会发出网络请求。
+2. [telegram.c](../src/core/telegram.c) 的 `tg_fetch_batch()` 先为本批请求 getFile，解析 JSON 并复制校验过的相对路径，再请求文件字节。`parse_api()` 释放 JSON 缓冲区，因此函数返回后必须清空对应的 `body`，避免稍后重复释放。路径数组在函数返回前始终有效。
+3. [http.c](../src/core/http.c) 的 `run_round()` 把每个 easy 句柄加入同一个 Multi 句柄。`curl_multi_perform()` 推进传输，`curl_multi_poll()` 等待网络事件，`curl_multi_info_read()` 读出完成消息。假如 003 先返回，通过句柄找到下标 1，响应仍属于 003。移除句柄后消息会失效，应先读取结果。
+4. 单次请求的 `finish()` 判断代理、TLS、HTTP 错误和限流。仅可重试的项进入下一轮，各项的等待时间取最大值。每轮结束后才开始等待，期间每隔最多 100 毫秒检查取消。遇到不可恢复的批次错误，用 `fatal` 指出出错编号并回收其他句柄。
+5. 网络阶段结束后，`save_one()` 按原编号检查文件头、转换、提交文件。调用方释放原件缓冲区。CLI 回调和 GUI 消息仍由原任务线程顺序发出，FFmpeg 工作期间不会有尚待驱动的下载请求。
+
+可在 [local_https.py](../tests/local_https.py) 中阅读 `exercise_batches()`。同步屏障要求指定数量的请求同时到达，编号 1 等编号 2 先完成，测试同时核对在途峰值、文件内容和进度顺序。

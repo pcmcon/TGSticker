@@ -7,11 +7,10 @@
 static const tg_result ok = {TG_OK, NULL};
 static const tg_result malformed = {TG_API, "Telegram 返回的数据格式无效。"};
 
-static tg_result api(tg_session *s, request_kind kind, const char *value, cJSON **out)
+/* 解析后释放响应，分离出的 result 交给调用方。 */
+static tg_result parse_api(tg_buffer body, cJSON **out)
 {
-    tg_buffer body;
-    tg_result result = tg_http(s, kind, value, &body, NULL);
-    if (result.code) return result;
+    tg_result result = ok;
     char *text = (char *)body.data;
     cJSON *root = NULL;
     if (text && !memchr(text, 0, body.length) && !strstr(text, "\\u0000")) {
@@ -34,6 +33,14 @@ static tg_result api(tg_session *s, request_kind kind, const char *value, cJSON 
     }
     cJSON_Delete(root);
     return result;
+}
+
+static tg_result api(tg_session *s, request_kind kind, const char *value, cJSON **out)
+{
+    tg_buffer body;
+    tg_result result = tg_http(s, kind, value, &body, NULL);
+    if (result.code) return result;
+    return parse_api(body, out);
 }
 
 tg_result tg_check(tg_session *s, tg_check_report *report)
@@ -137,24 +144,50 @@ static bool safe_remote_path(const char *path)
     return false;
 }
 
+static tg_result copy_path(cJSON *file, char path[1025])
+{
+    const char *value = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(file, "file_path"));
+    if (!safe_remote_path(value)) return (tg_result){TG_API, "拒绝不安全的文件路径。"};
+    memcpy(path, value, strlen(value) + 1);
+    return ok;
+}
+
 static tg_result fetch_file(tg_session *s, const char *id, request_kind kind, tg_buffer *body)
 {
     cJSON *file = NULL;
     tg_result result = api(s, GET_FILE, id, &file);
     if (result.code) return result;
-    const char *path = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(file, "file_path"));
-    if (safe_remote_path(path)) {
-        result = tg_http(s, kind, path, body, NULL);
-    } else {
-        result = (tg_result){TG_API, "拒绝不安全的文件路径。"};
-    }
+    char path[1025];
+    result = copy_path(file, path);
     cJSON_Delete(file);
-    return result;
+    return result.code ? result : tg_http(s, kind, path, body, NULL);
 }
 
-tg_result tg_fetch(tg_session *s, const char *id, tg_buffer *body)
+tg_result tg_fetch_batch(tg_session *s, tg_request *requests, size_t count)
 {
-    return fetch_file(s, id, GET_BYTES, body);
+    char paths[TG_MAX_CONCURRENCY][1025];
+    tg_result result = tg_http_batch(s, GET_FILE, requests, count);
+    if (result.code) return result;
+    for (size_t i = 0; i < count; ++i) {
+        tg_request *r = &requests[i];
+        if (!r->value || r->result.code) continue;
+        cJSON *file = NULL;
+        r->result = parse_api(r->body, &file);
+        r->body = (tg_buffer){0};
+        if (!r->result.code) r->result = copy_path(file, paths[i]);
+        cJSON_Delete(file);
+        if (r->result.code == TG_AUTH) {
+            r->fatal = true;
+            return r->result;
+        }
+    }
+    /* 路径只在同步请求期间借用。第二轮开始前已释放成功的 JSON 响应。 */
+    for (size_t i = 0; i < count; ++i) {
+        if (requests[i].value && !requests[i].result.code) requests[i].value = paths[i];
+    }
+    result = tg_http_batch(s, GET_BYTES, requests, count);
+    for (size_t i = 0; i < count; ++i) requests[i].value = NULL;
+    return result;
 }
 
 tg_result tg_get_thumbnail(tg_session *s, const tg_sticker *item, tg_thumbnail *out)

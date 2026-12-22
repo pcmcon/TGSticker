@@ -98,7 +98,6 @@ tg_result tg_open(tg_session **out, const tg_config *c, const tg_options *option
     *out = NULL;
     const char *error = tg_config_validate(c);
     if (error) return (tg_result){TG_INVALID, error};
-    if (c->concurrency != 1) return (tg_result){TG_UNAVAILABLE, "并发下载尚未实现。"};
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         return (tg_result){TG_INTERNAL, "无法初始化网络库。"};
     }
@@ -124,6 +123,7 @@ tg_result tg_open(tg_session **out, const tg_config *c, const tg_options *option
 void tg_close(tg_session *s)
 {
     if (!s) return;
+    if (s->multi) curl_multi_cleanup(s->multi);
     curl_easy_cleanup(s->handle);
     free(s);
     curl_global_cleanup();
@@ -154,9 +154,8 @@ static size_t receive(char *data, size_t size, size_t count, void *context)
 }
 
 /* reset 保留连接池。每次重新安装所有安全选项，任意设置失败就停止。 */
-static bool configure(tg_session *s, const char *url, bool probe, tg_buffer *b)
+static bool configure(tg_session *s, CURL *h, const char *url, bool probe, tg_buffer *b)
 {
-    CURL *h = s->handle;
     const tg_config *c = s->config;
     curl_easy_reset(h);
 #define SET(option, value) do { if (curl_easy_setopt(h, option, value) != CURLE_OK) return false; } while (0)
@@ -270,12 +269,9 @@ static tg_result transport_error(CURLcode code, long tunnel, bool proxy, bool *r
     }
 }
 
-static tg_result transfer(tg_session *s, const char *url, bool probe, tg_buffer *b,
-                          tg_check_report *report, bool *retry, unsigned *wait)
+static tg_result finish(tg_session *s, CURL *h, CURLcode code, bool probe, tg_buffer *b,
+                          tg_check_report *report, bool *retry, unsigned *wait, bool *limited)
 {
-    if (!configure(s, url, probe, b)) return (tg_result){TG_INTERNAL, "请求选项设置失败。"};
-    CURL *h = s->handle;
-    CURLcode code = curl_easy_perform(h);
     long tunnel = 0, status = 0;
     curl_easy_getinfo(h, CURLINFO_HTTP_CONNECTCODE, &tunnel);
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
@@ -325,7 +321,7 @@ static tg_result transfer(tg_session *s, const char *url, bool probe, tg_buffer 
     if (status == 401) return (tg_result){TG_AUTH, "Bot Token 无效。"};
     if (status == 407) return (tg_result){TG_NETWORK, "代理认证失败 (407)。"};
     if (status == 429) {
-        s->rate_limited = true;
+        *limited = true;
         cJSON *root = b->data ? cJSON_Parse((char *)b->data) : NULL;
         const cJSON *params = cJSON_GetObjectItemCaseSensitive(root, "parameters");
         const cJSON *after = cJSON_GetObjectItemCaseSensitive(params, "retry_after");
@@ -344,8 +340,8 @@ static tg_result transfer(tg_session *s, const char *url, bool probe, tg_buffer 
     return (tg_result){TG_API, "Telegram 服务请求失败。"};
 }
 
-tg_result tg_http(tg_session *s, request_kind kind, const char *value,
-                  tg_buffer *b, tg_check_report *report)
+static tg_result prepare(tg_session *s, CURL *handle, request_kind kind,
+                         const char *value, tg_buffer *b)
 {
     const char *origin = "https://api.telegram.org";
 #ifdef TG_LOCAL_TEST
@@ -379,24 +375,149 @@ tg_result tg_http(tg_session *s, request_kind kind, const char *value,
 
     size_t limit_mb = kind == GET_BYTES ? 20u : kind == GET_THUMBNAIL ? 1u : 2u;
     *b = (tg_buffer){.limit = limit_mb * 1024u * 1024u};
-    tg_result result = {TG_CANCELLED, "已取消。"};
-    for (unsigned attempt = 0; !tg_cancelled(s); ++attempt) {
-        bool retry = false;
-        unsigned wait = 250u << (attempt < 4 ? attempt : 4);
-        b->length = 0;
-        if (b->data) b->data[0] = 0;
-        s->rate_limited = false;
-        result = transfer(s, url, kind == PROBE, b, report, &retry, &wait);
-        if (!result.code) return success;
-        if (!retry || attempt >= s->config->retries) break;
-        while (wait && !tg_cancelled(s)) {
-            unsigned slice = wait > 100 ? 100 : wait;
-            tg_sleep_ms(slice);
-            wait -= slice;
-        }
+    if (!configure(s, handle, url, kind == PROBE, b))
+        return (tg_result){TG_INTERNAL, "请求选项设置失败。"};
+    return success;
+}
+
+static unsigned backoff(unsigned attempt)
+{
+    return 250u << (attempt < 4 ? attempt : 4);
+}
+
+static void delay(tg_session *s, unsigned wait)
+{
+    while (wait && !tg_cancelled(s)) {
+        unsigned slice = wait > 100 ? 100 : wait;
+        tg_sleep_ms(slice);
+        wait -= slice;
     }
-    free(b->data);
-    b->data = NULL;
+}
+
+tg_result tg_http(tg_session *s, request_kind kind, const char *value,
+                  tg_buffer *b, tg_check_report *report)
+{
+    for (unsigned attempt = 0; ; ++attempt) {
+        if (tg_cancelled(s)) return (tg_result){TG_CANCELLED, "已取消。"};
+        tg_result result = prepare(s, s->handle, kind, value, b);
+        if (result.code) return result;
+        bool retry = false;
+        unsigned wait = backoff(attempt);
+        s->rate_limited = false;
+        result = finish(s, s->handle, curl_easy_perform(s->handle), kind == PROBE,
+                        b, report, &retry, &wait, &s->rate_limited);
+        if (!result.code) return success;
+        free(b->data);
+        b->data = NULL;
+        if (tg_cancelled(s)) return (tg_result){TG_CANCELLED, "已取消。"};
+        if (!retry || attempt >= s->config->retries) return result;
+        delay(s, wait);
+    }
+}
+
+typedef struct {
+    CURL *handle;
+    bool active, pending;
+} transfer_slot;
+
+static const tg_result multi_error = {TG_INTERNAL, "并发网络调度失败。"};
+
+/* 每轮只加入首次请求或需要重试的槽。先处理完在途响应，再按最长等待时间
+   统一重试，避免较晚返回的 429 被其他成功响应清除。 */
+static tg_result run_round(tg_session *s, request_kind kind, tg_request *requests,
+                           transfer_slot *slots, size_t count, unsigned attempt,
+                           unsigned *wait, bool *again)
+{
+    for (size_t i = 0; i < count; ++i) {
+        transfer_slot *slot = &slots[i];
+        if (!slot->pending) continue;
+        if (tg_cancelled(s)) return (tg_result){TG_CANCELLED, "已取消。"};
+        slot->pending = false;
+        tg_request *r = &requests[i];
+        free(r->body.data);
+        r->body = (tg_buffer){0};
+        r->result = prepare(s, slot->handle, kind, r->value, &r->body);
+        if (r->result.code == TG_API) continue;
+        if (r->result.code) {
+            r->fatal = true;
+            return r->result;
+        }
+        if (curl_multi_add_handle(s->multi, slot->handle) != CURLM_OK) return multi_error;
+        slot->active = true;
+    }
+
+    int running;
+    do {
+        if (tg_cancelled(s)) return (tg_result){TG_CANCELLED, "已取消。"};
+        if (curl_multi_perform(s->multi, &running) != CURLM_OK) return multi_error;
+        int left;
+        CURLMsg *msg;
+        while ((msg = curl_multi_info_read(s->multi, &left))) {
+            if (msg->msg != CURLMSG_DONE) continue;
+            size_t i = 0;
+            while (i < count && slots[i].handle != msg->easy_handle) ++i;
+            if (i == count) return multi_error;
+            tg_request *r = &requests[i];
+            bool retry = false;
+            unsigned pause = backoff(attempt);
+            /* 移除句柄后 msg 失效，先读取结果。限流状态只属于本次响应。 */
+            bool limited = false;
+            r->result = finish(s, slots[i].handle, msg->data.result, false,
+                               &r->body, NULL, &retry, &pause, &limited);
+            if (curl_multi_remove_handle(s->multi, slots[i].handle) != CURLM_OK)
+                return multi_error;
+            slots[i].active = false;
+            if (retry && attempt < s->config->retries) {
+                slots[i].pending = true;
+                *again = true;
+                if (pause > *wait) *wait = pause;
+            } else if (limited || (r->result.code && r->result.code != TG_API)) {
+                s->rate_limited = limited;
+                r->fatal = true;
+                return r->result;
+            }
+        }
+        if (running) {
+#if LIBCURL_VERSION_NUM >= 0x074200
+            if (curl_multi_poll(s->multi, NULL, 0, 100, NULL) != CURLM_OK) return multi_error;
+#else
+            int ready = 0;
+            if (curl_multi_wait(s->multi, NULL, 0, 100, &ready) != CURLM_OK) return multi_error;
+            if (!ready) tg_sleep_ms(10);
+#endif
+        }
+    } while (running);
+    return success;
+}
+
+tg_result tg_http_batch(tg_session *s, request_kind kind, tg_request *requests, size_t count)
+{
+    transfer_slot slots[TG_MAX_CONCURRENCY] = {0};
+    if (count > TG_MAX_CONCURRENCY) return multi_error;
     if (tg_cancelled(s)) return (tg_result){TG_CANCELLED, "已取消。"};
+    size_t first = 0;
+    while (first < count && (!requests[first].value || requests[first].result.code)) ++first;
+    if (first == count) return success;
+    if (!s->multi) s->multi = curl_multi_init();
+    if (!s->multi) return multi_error;
+    tg_result result = multi_error;
+    for (size_t i = 0; i < count; ++i) {
+        if (!requests[i].value || requests[i].result.code) continue;
+        slots[i].handle = curl_easy_init();
+        if (!slots[i].handle) goto done;
+        slots[i].pending = true;
+    }
+    for (unsigned attempt = 0; ; ++attempt) {
+        unsigned wait = 0;
+        bool again = false;
+        result = run_round(s, kind, requests, slots, count, attempt, &wait, &again);
+        if (result.code || !again) break;
+        delay(s, wait);
+    }
+done:
+    for (size_t i = 0; i < count; ++i) {
+        if (slots[i].active) curl_multi_remove_handle(s->multi, slots[i].handle);
+        if (slots[i].handle) curl_easy_cleanup(slots[i].handle);
+    }
     return result;
 }

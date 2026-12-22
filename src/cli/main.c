@@ -86,7 +86,7 @@ static void show_help(cli_command command)
             "  --connect-timeout <秒>  默认 10\n"
             "  --timeout <秒>          默认 60\n"
             "  --retry <次数>          默认 3，可为 0\n"
-            "  --concurrency <数量>    默认 1\n");
+            "  --concurrency <数量>    下载并发数 1–8，默认 1\n");
     }
     write_text(false,
         "  --config <文件>   配置文件路径\n");

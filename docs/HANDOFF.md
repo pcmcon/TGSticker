@@ -1,6 +1,6 @@
 # TGSticker 开发交接
 
-**当前基线为 v0.6.1-dev。第六阶段 6.1 代理协议扩展已完成。下一会话优先继续 6.2 并发下载，版本 v0.6.2-dev。**
+**当前基线为 v0.6.2-dev。第六阶段 6.2 并发下载已完成。后续建议优先验证跨平台构建与发布，具体范围待用户确认。**
 
 新会话先完整阅读 [开发任务书](../TGSticker-Codex.md) 和本文，使用简体中文交流。用户确认继续使用 0.6.x-dev 版本系列，每次只增加末位。第五阶段已支持 TGS 和 WebM 转 GIF、PNG，rlottie 静态链接到 tg-render。FFmpeg 使用外部程序，缺失时由 CLI 和 GUI 提示。使用说明见 [README](../README.md)，源码路线见 [LEARNING](LEARNING.md)。
 
@@ -17,8 +17,11 @@
 | 5 | `969136a` | WebM 转 GIF 和 PNG、外部 FFmpeg 调用 |
 | 5（续） | `v0.6.0-dev` | TGS 转 GIF 和 PNG、独立渲染进程、逐帧管道 |
 | 6.1 | `v0.6.1-dev` | HTTP、HTTPS、SOCKS5、SOCKS5H 代理及回环验收 |
+| 6.2 | `v0.6.2-dev` | 批次并发下载、统一限流和 GUI 并发设置 |
 
-当前便携包为 `dist/TGSticker-0.6.1-dev-win64.zip`，2,277,582 字节。CLI 1,575,950 字节，GUI 1,677,326 字节，tg-render 1,645,070 字节。导入表只有系统库和 UCRT。包内没有 FFmpeg、账号配置、测试证书或开发程序。
+当前便携包为 `dist/TGSticker-0.6.2-dev-win64.zip`，2,283,623 字节。CLI 1,580,046 字节，GUI 1,681,934 字节，tg-render 1,645,070 字节。导入表仅含系统库和 UCRT。核对 ZIP 包含示例配置、README、许可证及三个程序，无 FFmpeg、测试程序、证书或实际配置。
+
+上一版便携包为 `dist/TGSticker-0.6.1-dev-win64.zip`，2,277,582 字节。CLI 1,575,950 字节，GUI 1,677,326 字节，tg-render 1,645,070 字节。导入表只有系统库和 UCRT。包内没有 FFmpeg、账号配置、测试证书或开发程序。
 
 第五阶段开发包为 `dist/TGSticker-0.6.0-dev-win64.zip`，2,273,086 字节。安装目录与 ZIP 同名。CLI 1,571,854 字节，GUI 1,673,742 字节，tg-render 1,645,070 字节。导入表仅有系统库和 UCRT。已核对包含 rlottie 许可，不含 FFmpeg、FFprobe 或测试程序。
 
@@ -155,12 +158,29 @@ python tests/tgs.py dist/TGSticker-0.6.1-dev-win64/tgsticker.exe dist/TGSticker-
 python tests/webm.py dist/TGSticker-0.6.1-dev-win64/tgsticker.exe
 ```
 
-### 6.2 下一步并发下载（计划 v0.6.2-dev，尚未实现）
+### 6.2 并发下载（v0.6.2-dev）
 
-1. 现有 `--concurrency` 与 JSON 的 `network.concurrency` 已进入 tg_config，默认 1。`tg_open()` 仍拒绝大于 1，测试 `cli.concurrency` 也断言退出 8。接入实际调度后再调整验证、帮助和测试。建议保留串行默认值，最大值 8 作为待实测方案。GUI 目前可加载配置，尚无并发控件。
-2. [download.c](../src/core/download.c) 的 `tg_download()` 逐张调用 `save_one()`，先判断是否跳过，再由 [telegram.c](../src/core/telegram.c) 的 `tg_fetch()` 获取 getFile 路径并下载字节。建议把跳过判断、网络请求和转换保存拆开，复用 `tg_encode()` 和 `tg_write_output()`。不要重新实现路径和冲突策略。
-3. 优先评估 libcurl Multi。当前 tg_session 只持有一个 easy 句柄及会话级 rate_limited。需为每个在途请求保留独立句柄、缓冲区、请求阶段、原始编号及重试状态，复用本阶段代理协议、认证、TLS、大小限制和取消逻辑。避免某个请求重置其他请求的限流状态。429 按 retry_after 统一暂停派发，耗尽后停止批次。永久认证失败和代理故障不得继续派发或回退直连。
-4. 建议网络并发、媒体转换串行，限制待转换总字节和任务数量。避免在驱动网络的线程中长时间同步等待 FFmpeg。原有进度回调和 GUI 消息应由单一任务线程有序投递，保留文件编号、统计、取消时的子进程回收和旧成品保护。并发测试使用本机模拟服务的在途计数、同步屏障和乱序响应，避免仅靠耗时判断。覆盖并发上限、限流、代理隔离、冲突、部分失败、取消和窗口关闭，检查日志不泄密。
+- CLI `--concurrency`、JSON `network.concurrency`、GUI「下载并发」共用范围 1～8，默认 1。只有整张贴纸下载使用 Multi，缩略图及其他网络请求使用 easy。保留 libcurl 7.62 最低版本，7.66 前的 wait 兼容分支未实测。
+- `tg_download()` 按原编号分批，跳过项也占一个位置。`tg_fetch_batch()` 分两轮并发获取 getFile 和原件。`run_round()` 在原任务线程驱动各句柄，只重试临时失败，所有在途请求结束后按最长等待时间统一暂停。永久认证错误、网络失败或 429 耗尽时丢弃整批未提交数据，只报告触发中止的项，之前批次不回滚。普通单项错误继续处理。按编号串行转换和保存，回调线程不变。
+- Windows 11 x64、GCC 16.2.0，增量构建无新增依赖。build-tgs 67/67，build-animation 64/64，build-gui、build-gui-release 各 59/59，build-cli-only 56/56，build-tgs-cli 62/62。前四组 HTTPS 测试在沙箱外运行。`exercise_batches()` 在 16 项回环样本上以屏障和计数实测峰值分别为 1、2、4、8，覆盖乱序、限流、重试、代理、冲突、失败及脱敏。GUI 验证下载中取消和关闭。安装后的 TGS、WebM 脚本通过。
+- 单独用临时测试脚本让回环服务将 8 份原件各填充至 20 MiB，原件模式下用 GetProcessMemoryInfo 读测试 CLI 的 PeakWorkingSetSize。并发 1、2、4、8 各测一次，约 44.0、60.8、92.9、171.7 MiB。此数据不含转换子进程，不能当作内存上限。未实测真实 Telegram、外部代理、其他系统或工具链，也未测实际公网吞吐量。
+
+本阶段命令如下。后两组 CLI 构建仅运行非 HTTPS 测试。手工验证可在 GUI 设置并发 4，下载多张后重新执行以验证跳过，换一个空目录再测试取消，检查原编号和临时文件清理。
+
+```powershell
+foreach ($dir in 'build-tgs','build-gui','build-gui-release','build-animation','build-cli-only','build-tgs-cli') {
+    cmake --build $dir -j 6
+    ctest --test-dir $dir -E 'https$' -j 6 --output-on-failure
+}
+foreach ($dir in 'build-tgs','build-gui','build-gui-release','build-animation') {
+    ctest --test-dir $dir -R 'https$' -j 2 --output-on-failure
+}
+$dest = 'dist/TGSticker-0.6.2-dev-win64'
+cmake --install build-tgs --prefix $dest --strip
+python tests/tgs.py "$dest/tgsticker.exe" "$dest/tg-render.exe"
+python tests/webm.py "$dest/tgsticker.exe"
+Compress-Archive -LiteralPath $dest -DestinationPath "$dest.zip"
+```
 
 ## 7. 会话与提交约定
 
@@ -170,4 +190,4 @@ python tests/webm.py dist/TGSticker-0.6.1-dev-win64/tgsticker.exe
 
 ### 新会话启动语
 
-> 继续开发当前目录中的 TGSticker 项目。先完整阅读 TGSticker-Codex.md 和 docs/HANDOFF.md。当前 v0.6.1-dev 已完成代理协议扩展，继续第六阶段 6.2 并发下载，目标 v0.6.2-dev。先核对 Git 状态，按需读取相关源码，复用工程、依赖与构建目录，避免冗长日志。使用简体中文交流。
+> 继续开发当前目录中的 TGSticker 项目。先完整阅读 TGSticker-Codex.md 和 docs/HANDOFF.md。当前 v0.6.2-dev 已完成第六阶段 6.2 并发下载，先评估下一步跨平台回归与发布方案，确认后再编码。先核对 Git 状态，按需读取相关源码，复用工程、依赖与构建目录，避免冗长日志。使用简体中文交流。

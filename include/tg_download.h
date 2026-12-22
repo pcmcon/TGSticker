@@ -3,6 +3,8 @@
 
 #include "tgsticker.h"
 
+enum { TG_MAX_CONCURRENCY = 8 };
+
 typedef enum { TG_AUTO, TG_MANUAL, TG_DIRECT } tg_proxy_mode;
 typedef enum { TG_SKIP, TG_OVERWRITE, TG_RENAME } tg_conflict;
 typedef enum { TG_STATIC, TG_ANIMATED, TG_VIDEO } tg_media;

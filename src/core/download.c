@@ -32,8 +32,14 @@ static bool matches(const tg_buffer *b, tg_media media)
     return declared >= 12 && declared <= b->length - 8;
 }
 
-static tg_result save_one(tg_session *s, const tg_sticker *item, const char *dir,
-                          size_t number, tg_summary *summary)
+typedef struct {
+    size_t number;
+    const char *ext, *format;
+    bool need_raw, need_encoded;
+} output_plan;
+
+static tg_result plan_output(tg_session *s, const tg_sticker *item, const char *dir,
+                             size_t number, output_plan *plan)
 {
     const tg_config *config = s->config;
     const tg_options *options = &s->options;
@@ -47,14 +53,24 @@ static tg_result save_one(tg_session *s, const tg_sticker *item, const char *dir
 
     bool need_raw = keep && !(config->conflict == TG_SKIP && tg_output_exists(base, ext));
     bool need_encoded = !original && !(config->conflict == TG_SKIP && tg_output_exists(base, format));
+    *plan = (output_plan){number, ext, format, need_raw, need_encoded};
+    return (tg_result){TG_OK, NULL};
+}
+
+static tg_result save_one(tg_session *s, const tg_sticker *item, const char *dir,
+                          const output_plan *plan, tg_buffer body, tg_summary *summary)
+{
+    const tg_config *config = s->config;
+    const tg_options *options = &s->options;
+    const char *ext = plan->ext, *format = plan->format;
+    bool need_raw = plan->need_raw, need_encoded = plan->need_encoded;
+    char base[4480];
+    snprintf(base, sizeof(base), "%s/%03zu", dir, plan->number);
     bool saved_raw = false, saved_encoded = false;
-    tg_buffer body = {0};
     tg_bytes encoded = {0};
     tg_result result = {TG_OK, NULL};
     if (tg_cancelled(s)) return (tg_result){TG_CANCELLED, "已取消。"};
     if (need_raw || need_encoded) {
-        result = tg_fetch(s, item->file_id, &body);
-        if (result.code) return result;
         if (!matches(&body, item->media)) {
             result = (tg_result){TG_API, "文件头与贴纸类型不匹配。"};
             goto done;
@@ -91,7 +107,6 @@ static tg_result save_one(tg_session *s, const tg_sticker *item, const char *dir
     }
 done:
     free(encoded.data);
-    free(body.data);
     return result;
 }
 
@@ -117,16 +132,56 @@ tg_result tg_download(tg_session *s, const tg_set *set, const char *selection, t
     }
 
     result = (tg_result){TG_OK, NULL};
-    for (size_t i = 0; i < set->count; ++i) {
-        if (!selected[i]) continue;
-        tg_result item = save_one(s, &set->items[i], dir, i + 1, summary);
-        if (s->options.progress) s->options.progress(s->options.context, i + 1, NULL, item);
-        if (item.code) {
-            result = item;
-            if (item.code == TG_CANCELLED) goto done;
-            ++summary->failed;
-            /* 限流重试用尽后不能立刻用下一张贴纸绕过等待时间。 */
-            if (item.code == TG_AUTH || item.code == TG_NETWORK || s->rate_limited) break;
+    size_t width = s->config->concurrency;
+    if (!width || width > TG_MAX_CONCURRENCY) {
+        result = (tg_result){TG_INVALID, "并发数应为 1–8。"};
+        goto done;
+    }
+    size_t next = 0;
+    while (next < set->count) {
+        /* 每槽最多一个 20 MiB 响应，批次至多 8 槽。转换期间没有在途请求。 */
+        output_plan plans[TG_MAX_CONCURRENCY];
+        tg_request requests[TG_MAX_CONCURRENCY] = {0};
+        size_t count = 0;
+        while (next < set->count && count < width) {
+            size_t i = next++;
+            if (!selected[i]) continue;
+            output_plan *plan = &plans[count];
+            tg_request *r = &requests[count++];
+            r->result = plan_output(s, &set->items[i], dir, i + 1, plan);
+            if (r->result.code) {
+                plan->number = i + 1;
+            } else if (plan->need_raw || plan->need_encoded) {
+                r->value = set->items[i].file_id;
+            }
+        }
+        if (!count) break;
+        tg_result stop = tg_fetch_batch(s, requests, count);
+        for (size_t i = 0; i < count; ++i) {
+            size_t number = plans[i].number;
+            tg_result item = requests[i].result;
+            if (stop.code) {
+                /* 批次中止时未完成的响应不能当作文件提交。只报告触发中止的项。 */
+                if (!requests[i].fatal) continue;
+            } else if (!item.code) {
+                item = save_one(s, &set->items[number - 1], dir, &plans[i],
+                                requests[i].body, summary);
+            }
+            free(requests[i].body.data);
+            requests[i].body.data = NULL;
+            if (s->options.progress) s->options.progress(s->options.context, number, NULL, item);
+            if (item.code) {
+                result = item;
+                if (item.code == TG_CANCELLED) stop = item;
+                else ++summary->failed;
+            }
+            if (stop.code) break;
+        }
+        if (stop.code) {
+            for (size_t i = 0; i < count; ++i) free(requests[i].body.data);
+            result = stop;
+            if (stop.code == TG_CANCELLED || stop.code == TG_INTERNAL) goto done;
+            break;
         }
     }
     if (summary->failed && (summary->saved || summary->skipped)) {

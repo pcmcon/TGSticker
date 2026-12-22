@@ -6,6 +6,7 @@
 
 struct tg_session {
     CURL *handle;
+    CURLM *multi;
     const struct tg_proxy_protocol *proxy; /* 仅手动模式使用静态协议表。 */
     long socks_auth; /* 会话建立时确定，重试和并发请求复用。 */
     const tg_config *config;
@@ -22,7 +23,16 @@ typedef struct {
 typedef enum { PROBE, GET_ME, GET_SET, GET_FILE, GET_BYTES, GET_THUMBNAIL } request_kind;
 
 bool tg_cancelled(const tg_session *session);
-tg_result tg_fetch(tg_session *session, const char *id, tg_buffer *body);
+/* 每个槽对应一个原始编号。跳过项不设置 value，调用方释放每个 body。 */
+typedef struct {
+    const char *value;
+    tg_buffer body;
+    tg_result result;
+    bool fatal; /* 标记触发整批中止的具体请求。 */
+} tg_request;
+
+tg_result tg_http_batch(tg_session *s, request_kind kind, tg_request *requests, size_t count);
+tg_result tg_fetch_batch(tg_session *s, tg_request *requests, size_t count);
 /* 成功时调用方接管 response->data，失败时由 HTTP 层回收。 */
 tg_result tg_http(tg_session *session, request_kind kind, const char *value,
                   tg_buffer *response, tg_check_report *report);
