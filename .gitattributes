@@ -1,0 +1,12 @@
+# Keep text portable even with core.autocrlf=true.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Preserve test fixtures byte for byte.
+*.webp binary
+*.webm binary
+*.tgs binary
+*.jpg binary
+*.png binary
+*.gif binary

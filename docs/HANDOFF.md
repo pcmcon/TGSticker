@@ -6,7 +6,7 @@
 
 ## 1. 从哪里继续
 
-仓库根目录为 `D:\project\TGSticker`，本地分支为 `main`。以下哈希标记功能基线，后续可能另有文档提交。恢复时先运行 `git status -sb` 和 `git log -6 --oneline`，保留用户修改，不要把仓库重置到这些提交。
+以 `git rev-parse --show-toplevel` 定位仓库根目录。本地分支为 `main`。以下哈希标记功能基线，后续可能另有文档提交。恢复时先运行 `git status -sb` 和 `git log -6 --oneline`，保留用户修改，不要把仓库重置到这些提交。
 
 | 阶段 | 提交 | 已完成的能力 |
 | ---|---|---|
@@ -31,7 +31,7 @@
 
 ## 2. 构建环境与复现
 
-已验证 Windows 11 25H2 x64、PowerShell 7、MinGW-w64 14 UCRT、GCC 16.2.0、CMake 4.4.4、Ninja 1.13.2。主工具链位于 `D:\runtime\mingw64-GCC\bin`，有 G++ 和 windres。前次未检测到 MSVC、独立 Microsoft Windows SDK、Clang 或 WSL。现有 MinGW 头文件和导入库足以构建 GUI。
+已验证 Windows 11 25H2 x64、PowerShell 7、MinGW-w64 14 UCRT、GCC 16.2.0、CMake 4.4.4、Ninja 1.13.2。主工具链通过 PATH 查找，包含 G++ 和 windres。前次未检测到 MSVC、独立 Microsoft Windows SDK、Clang 或 WSL。现有 MinGW 头文件和导入库足以构建 GUI。
 
 Windows 依赖由 [windows-deps.cmake](../cmake/windows-deps.cmake) 固定源码版本并校验 SHA-256。当前使用 curl 8.24.0、cJSON 1.7.19、libwebp 1.6.0、libpng 1.6.59、zlib 1.4。全部安装在项目内 `build-deps/prefix/`，现有缓存可直接复用。只有缺失或需要重建时才运行 `cmake -P cmake/windows-deps.cmake`。无网络时可先把脚本指定的五个压缩包放到 `build-deps/`。普通 CMake 配置不下载依赖。
 
@@ -48,13 +48,18 @@ cmake --build build-gui-release
 ctest --test-dir build-gui-release -j 6 --output-on-failure
 ```
 
-如需从干净目录复现，先执行以下配置，再执行上面的构建和测试。GUI 的完整回归依赖本机 Python 3.9+ 和 OpenSSL 命令行，普通用户及默认 CLI 测试无需安装它们。
+如需从干净目录复现，先执行以下配置，再执行上面的构建和测试。后文启用 HTTPS 测试的命令也使用这里的 $openssl 变量。GUI 的完整回归依赖本机 Python 3.9+ 和 OpenSSL 命令行，普通用户及默认 CLI 测试无需安装它们。
 
 ```powershell
 cmake -S . -B build-cli-only -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DTG_BUILD_GUI=OFF -DTG_ENABLE_ANIMATION=OFF -DTG_TEST_HTTPS=OFF
 
+$gitRoot = Split-Path -Parent (Split-Path -Parent (Get-Command git.exe).Source)
+$openssl = Join-Path $gitRoot 'ucrt64/bin/openssl.exe'
+if (!(Test-Path -LiteralPath $openssl)) {
+    $openssl = (Get-Command openssl.exe -ErrorAction Stop).Source
+}
 $gui = @('-DTG_BUILD_GUI=ON', '-DTG_ENABLE_ANIMATION=OFF', '-DBUILD_TESTING=ON',
-         '-DTG_TEST_HTTPS=ON', '-DTG_OPENSSL=D:/runtime/git/ucrt64/bin/openssl.exe')
+         '-DTG_TEST_HTTPS=ON', "-DTG_OPENSSL=$openssl")
 cmake -S . -B build-gui -G Ninja -DCMAKE_BUILD_TYPE=Debug @gui
 cmake -S . -B build-gui-release -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_C_FLAGS=-Werror -fanalyzer' @gui
 ```
@@ -67,7 +72,7 @@ cmake -S . -B build-gui-release -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_C_F
 - Windows 下 zlib 1.4 的静态库为 `libzs.a`。依赖脚本向 libpng 显式传入该路径，顶层 CMake 也单独查找。更换编译器时分开构建依赖和项目，避免混用缓存。
 - 本机 GCC 自动插入 `default-manifest.o`。GUI 的 CMake 通过目标专用的 `-B` 路径提供自定义清单，避免资源冲突。保留 Common Controls v6 和 PerMonitorV2 声明。
 - Linux 优先使用发行版开发库。Ubuntu 可准备 libcurl4-openssl-dev、libcjson-dev、libwebp-dev、libpng-dev 和 zlib1g-dev。无桌面环境必须能独立构建和运行 CLI。平台特有的路径、线程及进程处理放在平台层，核心字符串用 UTF-8，Win32 边界转 UTF-16。
-- 沙箱可能阻止回环连接和写入 `.git`。若 HTTPS 测试提示代理不可达且模拟服务没有收到连接，先核对运行权限。不要关闭 TLS 验证。Git for Windows 中使用上面列出的 `ucrt64` 版 OpenSSL。
+- 沙箱可能阻止回环连接和写入 `.git`。若 HTTPS 测试提示代理不可达且模拟服务没有收到连接，先核对运行权限。不要关闭 TLS 验证。本机使用 Git for Windows 的 `ucrt64` 版 OpenSSL。若 Git 安装目录下没有该程序，则从 PATH 查找。
 
 ## 3. 代码入口与必须保持的行为
 
@@ -106,7 +111,7 @@ ctest --test-dir build-cli-only -R 'core[.]png|cli[.]convert_files|core[.]files'
 Windows 11 x64 延续原有 MinGW、静态依赖和 Ninja。新增独立目录，不需要重建依赖。以下为历史版本的构建记录，仅在 v0.5.0-dev 对应源码使用。
 
 ```powershell
-cmake -S . -B build-animation -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DBUILD_TESTING=ON -DTG_TEST_MEDIA=ON -DTG_TEST_HTTPS=ON '-DTG_OPENSSL=D:/runtime/git/ucrt64/bin/openssl.exe' '-DCMAKE_C_FLAGS=-Werror -fanalyzer'
+cmake -S . -B build-animation -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DBUILD_TESTING=ON -DTG_TEST_MEDIA=ON -DTG_TEST_HTTPS=ON "-DTG_OPENSSL=$openssl" '-DCMAKE_C_FLAGS=-Werror -fanalyzer'
 cmake --build build-animation -j 6
 ctest --test-dir build-animation -j 6 --output-on-failure
 cmake --install build-animation --prefix dist/TGSticker-0.5.0-dev-win64 --strip
@@ -124,7 +129,7 @@ python tests/webm.py dist/TGSticker-0.5.0-dev-win64/tgsticker.exe
 仅首次或依赖缺失时运行 `cmake -P cmake/rlottie.cmake`。本机已在 build-deps 缓存上游压缩包，固定 Samsung/rlottie 提交 ea06d2f29ba01b8d06c00a838d107f5e484ae59b。校验 SHA-256 后在构建副本中调整 CMake 版本、MinGW 静态导入声明和链接参数，移除图像加载器与 stb，关闭线程、模块及缓存。用 Ninja 生成独立静态库。普通 CMake 配置不下载依赖。
 
 ```powershell
-cmake -S . -B build-tgs -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DTG_ENABLE_TGS=ON -DBUILD_TESTING=ON -DTG_TEST_MEDIA=ON -DTG_TEST_HTTPS=ON '-DTG_OPENSSL=D:/runtime/git/ucrt64/bin/openssl.exe' '-DCMAKE_C_FLAGS=-Werror -fanalyzer'
+cmake -S . -B build-tgs -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DTG_ENABLE_TGS=ON -DBUILD_TESTING=ON -DTG_TEST_MEDIA=ON -DTG_TEST_HTTPS=ON "-DTG_OPENSSL=$openssl" '-DCMAKE_C_FLAGS=-Werror -fanalyzer'
 cmake --build build-tgs -j 6
 ctest --test-dir build-tgs -j 6 --output-on-failure
 cmake --install build-tgs --prefix dist/TGSticker-0.6.0-dev-win64 --strip
