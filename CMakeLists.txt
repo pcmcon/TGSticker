@@ -34,6 +34,7 @@ find_package(PNG 1.6 REQUIRED)
 find_path(WEBP_INCLUDE_DIR webp/decode.h REQUIRED)
 find_library(WEBP_LIBRARY NAMES webpdecoder webp REQUIRED)
 
+# 先把业务代码编成静态库。CLI、GUI 和核心测试分别链接它，无需互相启动。
 add_library(sticker_core STATIC src/core/link.c src/core/selection.c
     src/core/config.c src/core/http.c src/core/telegram.c src/core/download.c
     src/core/convert.c src/core/png.c src/platform/files.c)
@@ -43,6 +44,7 @@ if(TG_ENABLE_ANIMATION)
 endif()
 if(TG_ENABLE_TGS)
     # 只有静态渲染器需要 C++ 链接器，项目自有源文件仍以 C17 编译。
+    # 只有渲染器要链接 rlottie 的 C++ 运行库。关闭 TGS 时不探测 C++ 编译器。
     enable_language(CXX)
     find_package(ZLIB REQUIRED)
     set(TG_RLOTTIE_ROOT "${PROJECT_SOURCE_DIR}/build-deps/rlottie-prefix" CACHE PATH
@@ -75,6 +77,7 @@ if(TG_ENABLE_TGS)
             DESTINATION licenses/rlottie/src/vector)
     install(FILES licenses/miniz.txt licenses/zip-unlicense.txt DESTINATION licenses/rlottie)
 endif()
+# PUBLIC 让链接核心库的目标也能找到公共头文件。下方 PRIVATE 路径只供库内部编译使用。
 target_include_directories(sticker_core PUBLIC include)
 target_include_directories(sticker_core PRIVATE "${CJSON_INCLUDE_DIR}" "${WEBP_INCLUDE_DIR}")
 target_link_libraries(sticker_core PRIVATE CURL::libcurl "${CJSON_LIBRARY}" PNG::PNG "${WEBP_LIBRARY}")
@@ -82,6 +85,7 @@ if(NOT WIN32)
     target_link_libraries(sticker_core PRIVATE m)
 endif()
 
+# 复用同一组入口源码创建正式 CLI 和回环测试程序，测试专用设置留在 tests 目录。
 function(add_cli target)
     add_executable(${target} "${PROJECT_SOURCE_DIR}/src/cli/main.c"
         "${PROJECT_SOURCE_DIR}/src/cli/args.c")

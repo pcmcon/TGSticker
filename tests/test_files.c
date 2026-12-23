@@ -20,6 +20,7 @@ int main(void)
     tg_options options = {0};
     if (tg_save(path, original, sizeof(original), false, &options) != SAVED) return 1;
     options.cancelled = stop_before_commit;
+    /* 核心库只转交这个地址。回调写入 seen，测试便能区分“确实执行了取消”和“写入提前失败”。 */
     options.context = &seen;
     save_result state = tg_save(path, replacement, sizeof(replacement), true, &options);
     unsigned char actual[sizeof(original)] = {0};

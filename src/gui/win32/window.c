@@ -178,6 +178,7 @@ static void free_job(gui_job *job)
 static void start(gui_state *s, job_kind kind)
 {
     if (s->job || s->closing) return;
+    /* start 返回后线程还要读取任务，因此不能把局部结构体的地址传给线程。 */
     gui_job *job = calloc(1, sizeof(*job));
     if (!job) {
         status(s, L"无法分配任务内存。");
@@ -346,6 +347,7 @@ static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         s = ((CREATESTRUCTW *)lp)->lpCreateParams;
         s->window = w;
         s->expanded = true;
+        /* 把创建时传入的状态地址关联到这个窗口。后续消息只需窗口句柄就能找到它。 */
         SetWindowLongPtrW(w, GWLP_USERDATA, (LONG_PTR)s);
         if (!create_controls(s)) return -1;
         set_dpi(s, GetDpiForWindow(w));
@@ -388,6 +390,7 @@ static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         set_preview(s, wp, (HBITMAP)lp);
         SendDlgItemMessageW(w, ID_PROGRESS, PBM_SETPOS, wp + 1, 0);
         return 0;
+    /* wp 是已完成数，lp 是包内原编号。只选第 3 张时，进度可以是 1/1，编号仍为 003。 */
     case WM_TG_PROGRESS: {
         if (!s->job) return 0;
         wchar_t text[128];
@@ -400,6 +403,7 @@ static LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TG_DONE:
         if (s->job) finish(s);
         return 0;
+    /* 先请求取消并继续处理队列。立刻销毁窗口会让已投递的位图和完成通知无人接收。 */
     case WM_CLOSE:
         if (s->job) {
             s->closing = true;

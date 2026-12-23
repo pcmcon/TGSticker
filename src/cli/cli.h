@@ -19,6 +19,7 @@ typedef struct {
     const char *config;
     const char *proxy;
     const char *conflict;
+    /* 重试次数 0 表示禁用重试，必须另记用户是否提供了该参数。 */
     bool retry_set;
     bool no_proxy;
     bool keep_original;

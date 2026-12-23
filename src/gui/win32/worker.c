@@ -3,6 +3,7 @@
 static bool cancelled(void *context)
 {
     gui_job *job = context;
+    /* 以原子操作读取主线程设置的取消标志。比较值和替换值均为零，不改变原值。 */
     return InterlockedCompareExchange(&job->cancel, 0, 0) != 0;
 }
 
@@ -51,6 +52,7 @@ static void load_previews(gui_job *job, tg_session *session)
 unsigned __stdcall run_job(void *arg)
 {
     gui_job *job = arg;
+    /* 核心库不认识窗口类型，只把 context 原样传回本文件的进度和取消回调。 */
     tg_options options = {
         .size = job->size, .fps = job->fps, .frame = job->frame,
         .token = job->token, .format = job->format,
@@ -69,6 +71,7 @@ unsigned __stdcall run_job(void *arg)
             /* 列表在投递后只读，用户可以在缩略图加载期间先勾选。 */
             if (!job->result.code && !cancelled(job) &&
                 PostMessageW(job->window, WM_TG_SET, 0, (LPARAM)&job->parsed)) {
+                /* COM 的初始化按线程生效。即使界面线程已初始化，预览线程仍须自行初始化和配对清理。 */
                 HRESULT initialized = CoInitializeEx(NULL, COINIT_MULTITHREADED);
                 if (SUCCEEDED(initialized)) {
                     load_previews(job, session);

@@ -23,6 +23,7 @@ static bool unpack(const tg_bytes *source, tg_bytes *json)
     stream.avail_in = (uInt)source->length;
     stream.next_out = json->data;
     stream.avail_out = JSON_LIMIT + 1;
+    /* 加 16 让 zlib 识别 gzip 封装。即使初始化失败，外层 tg_tgs 也会释放 json->data。 */
     if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK) return false;
     int status = inflate(&stream, Z_FINISH);
     json->length = stream.total_out;
@@ -110,6 +111,7 @@ static tg_result convert(const tg_bytes *json, animation_info info, bool gif,
     char *renderer[] = {"tg-render", w, h, index, count, NULL};
     if (!gif) {
         tg_bytes pixels = {0};
+        /* 只提取一帧时不启动编码器。渲染器返回的是原始像素，随后由 libpng 编码。 */
         tg_result result = tg_run_media(renderer, NULL, json, options, &pixels);
         if (!result.code) {
             result = pixels.length == (size_t)width * height * 4

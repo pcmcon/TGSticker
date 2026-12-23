@@ -182,6 +182,7 @@ bool tg_exists(const char *path)
 
 bool tg_make_directory(const char *path)
 {
+    /* 在副本中把分隔符暂时换成空字符，逐级创建父目录，不改动调用方的路径。 */
     char part[4352];
     if (!*path || strlen(path) >= sizeof(part)) return false;
     strcpy(part, path);
@@ -220,6 +221,7 @@ save_result tg_save(const char *path, const unsigned char *data, size_t length,
     }
     if (!file) return WRITE_ERROR;
     bool ok = fwrite(data, 1, length, file) == length;
+    /* 缓冲写入可能到关闭文件时才报错。此时也不能用临时文件替换旧成品。 */
     if (fclose(file) != 0) ok = false;
     if (options->cancelled && options->cancelled(options->context)) ok = false;
     save_result result = ok ? commit_temp(temp, path, replace) : WRITE_ERROR;

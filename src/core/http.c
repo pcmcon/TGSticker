@@ -107,6 +107,7 @@ tg_result tg_open(tg_session **out, const tg_config *c, const tg_options *option
         curl_global_cleanup();
         return (tg_result){TG_INTERNAL, "无法创建请求句柄。"};
     }
+    /* 只保存配置地址。选项虽按值复制，其中的字符串和回调上下文仍归调用方。 */
     s->config = c;
     s->options = *options;
     if (c->mode == TG_MANUAL) {
@@ -142,6 +143,7 @@ static size_t receive(char *data, size_t size, size_t count, void *context)
     if (needed > b->capacity) {
         size_t capacity = needed * 2;
         if (capacity > b->limit + 1) capacity = b->limit + 1;
+        /* 先用临时指针接收结果。扩容失败时旧指针仍有效，统一清理路径还要用它。 */
         unsigned char *larger = realloc(b->data, capacity);
         if (!larger) return 0;
         b->capacity = capacity;
@@ -158,6 +160,7 @@ static bool configure(tg_session *s, CURL *h, const char *url, bool probe, tg_bu
 {
     const tg_config *c = s->config;
     curl_easy_reset(h);
+/* SET 宏让每次设置都检查返回值。do ... while (0) 使展开后的代码像一条语句。 */
 #define SET(option, value) do { if (curl_easy_setopt(h, option, value) != CURLE_OK) return false; } while (0)
     SET(CURLOPT_URL, url);
     SET(CURLOPT_FOLLOWLOCATION, 0L);
@@ -182,6 +185,7 @@ static bool configure(tg_session *s, CURL *h, const char *url, bool probe, tg_bu
         SET(CURLOPT_PROXY, "");
     } else if (c->mode == TG_MANUAL) {
         SET(CURLOPT_PROXY, c->proxy);
+        /* 手动模式清空绕过列表，即使环境设置 NO_PROXY=*，也不能绕开指定代理。 */
         SET(CURLOPT_NOPROXY, "");
         SET(CURLOPT_PROXYTYPE, s->proxy->type);
         if (is_socks(s->proxy->type)) {
@@ -269,6 +273,7 @@ static tg_result transport_error(CURLcode code, long tunnel, bool proxy, bool *r
     }
 }
 
+/* 串行和并发请求共用判定逻辑。传输完成只说明拿到了结果，还要检查隧道与 HTTP 状态。 */
 static tg_result finish(tg_session *s, CURL *h, CURLcode code, bool probe, tg_buffer *b,
                           tg_check_report *report, bool *retry, unsigned *wait, bool *limited)
 {
@@ -340,6 +345,7 @@ static tg_result finish(tg_session *s, CURL *h, CURLcode code, bool probe, tg_bu
     return (tg_result){TG_API, "Telegram 服务请求失败。"};
 }
 
+/* 只接受请求种类和对应参数，由这里固定目标主机。包含凭据的地址不得写入诊断信息。 */
 static tg_result prepare(tg_session *s, CURL *handle, request_kind kind,
                          const char *value, tg_buffer *b)
 {
@@ -455,6 +461,7 @@ static tg_result run_round(tg_session *s, request_kind kind, tg_request *request
         while ((msg = curl_multi_info_read(s->multi, &left))) {
             if (msg->msg != CURLMSG_DONE) continue;
             size_t i = 0;
+            /* 完成顺序可能与提交顺序不同。用句柄找回原槽，不能把第一个响应当作第一张贴纸。 */
             while (i < count && slots[i].handle != msg->easy_handle) ++i;
             if (i == count) return multi_error;
             tg_request *r = &requests[i];
@@ -479,6 +486,7 @@ static tg_result run_round(tg_session *s, request_kind kind, tg_request *request
         }
         if (running) {
 #if LIBCURL_VERSION_NUM >= 0x074200
+            /* 等待网络事件而非空转。限制单次等待时间，让安静的连接也有机会响应取消。 */
             if (curl_multi_poll(s->multi, NULL, 0, 100, NULL) != CURLM_OK) return multi_error;
 #else
             int ready = 0;
@@ -516,6 +524,7 @@ tg_result tg_http_batch(tg_session *s, request_kind kind, tg_request *requests, 
     }
 done:
     for (size_t i = 0; i < count; ++i) {
+        /* 提前返回时可能还有在途请求。先从 multi 摘下句柄，再释放句柄本身。 */
         if (slots[i].active) curl_multi_remove_handle(s->multi, slots[i].handle);
         if (slots[i].handle) curl_easy_cleanup(slots[i].handle);
     }

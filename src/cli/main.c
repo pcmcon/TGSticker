@@ -99,6 +99,7 @@ static int invalid(const char *message)
     return CLI_INVALID;
 }
 
+/* 信号处理函数只置位。正常执行路径通过取消回调读标志，负责关闭文件和网络句柄。 */
 static volatile sig_atomic_t interrupted;
 
 static void interrupt(int signal_number)
@@ -205,6 +206,7 @@ static void show_summary(const tg_summary *summary)
 
 static tg_result execute(const cli_args *args, const tg_set_name *name, const tg_config *config)
 {
+    /* 回调通过 context 更新 reported 指针以抑制重复提示。同步任务返回前局部变量一直有效。 */
     const char *reported = NULL;
     tg_options options = {
         .context = &reported,

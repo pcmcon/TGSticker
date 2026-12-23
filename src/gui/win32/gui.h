@@ -7,6 +7,7 @@
 #include "tg_download.h"
 
 enum {
+    /* 布局和启用逻辑按连续的控件编号遍历。新增控件时需同时检查这些编号区间。 */
     ID_LINK_LABEL = 100, ID_LINK, ID_PARSE, ID_SETTINGS,
     ID_TOKEN_LABEL, ID_TOKEN, ID_PARALLEL_LABEL, ID_PARALLEL, ID_TEST, ID_IMPORT,
     ID_PROXY_LABEL, ID_MODE, ID_ADDRESS, ID_USER, ID_PASSWORD, ID_PROXY_HINT,
@@ -19,6 +20,7 @@ enum {
     ID_STATUS, ID_END
 };
 
+/* 从 WM_APP 开始分配应用消息。消息队列只传参数值，不会复制指针指向的对象。 */
 enum { WM_TG_SET = WM_APP + 1, WM_TG_IMAGE, WM_TG_PROGRESS, WM_TG_DONE };
 enum { PREVIEW_LIMIT = 200, PREVIEW_SIDE = 144 };
 typedef enum { JOB_CHECK, JOB_PARSE, JOB_DOWNLOAD } job_kind;
@@ -51,6 +53,7 @@ typedef struct {
     bool expanded, closing, updating;
     tg_config config;
     tg_set set;
+    /* 非空表示任务仍归窗口管理。收到完成消息并等线程退出后才释放。 */
     gui_job *job;
     HIMAGELIST images;
     HBITMAP previews[PREVIEW_LIMIT];

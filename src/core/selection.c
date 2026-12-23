@@ -19,6 +19,7 @@ static bool read_index(const char **cursor, size_t count, size_t *index)
     if (value == 0 || value > count) {
         return false;
     }
+    /* 两个输出参数一起更新。失败时调用者手里的位置仍指向本次数字的开头。 */
     *index = value;
     *cursor = p;
     return true;
@@ -41,6 +42,7 @@ bool tg_parse_selection(const char *text, size_t count, bool *selected)
         if (!read_index(&p, count, &first)) {
             return false;
         }
+        /* 单个编号也看作起点等于终点的范围，后面可以共用一段标记逻辑。 */
         size_t last = first;
         if (*p == '-') {
             ++p;

@@ -52,6 +52,7 @@ tg_result tg_rgba_to_png(const unsigned char *rgba, unsigned width, unsigned hei
         return (tg_result){TG_FILE, "无法生成 PNG。"};
     }
     png->data = output;
+    /* libpng 通过指针改写 capacity。成功时它已从缓冲区容量变成实际编码字节数。 */
     png->length = capacity;
     return (tg_result){TG_OK, NULL};
 }

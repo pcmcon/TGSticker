@@ -38,6 +38,7 @@ typedef struct {
     bool need_raw, need_encoded;
 } output_plan;
 
+/* 原件和转换结果分别判断。只缺其中一种时仍可能需要下载，但不能覆盖应当跳过的成品。 */
 static tg_result plan_output(tg_session *s, const tg_sticker *item, const char *dir,
                              size_t number, output_plan *plan)
 {
@@ -57,6 +58,7 @@ static tg_result plan_output(tg_session *s, const tg_sticker *item, const char *
     return (tg_result){TG_OK, NULL};
 }
 
+/* body 按值传入只复制指针和长度等字段。原件由批次释放，这里只释放新编码的结果。 */
 static tg_result save_one(tg_session *s, const tg_sticker *item, const char *dir,
                           const output_plan *plan, tg_buffer body, tg_summary *summary)
 {
@@ -140,6 +142,7 @@ tg_result tg_download(tg_session *s, const tg_set *set, const char *selection, t
     size_t next = 0;
     while (next < set->count) {
         /* 每槽最多一个 20 MiB 响应，批次至多 8 槽。转换期间没有在途请求。 */
+        /* 两个数组按同一批次下标配对。贴纸原编号在 plan 中，不能用批次下标代替。 */
         output_plan plans[TG_MAX_CONCURRENCY];
         tg_request requests[TG_MAX_CONCURRENCY] = {0};
         size_t count = 0;

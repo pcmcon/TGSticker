@@ -249,6 +249,7 @@ static void draw_preview(gui_state *s, size_t index)
         if (scaled) DeleteObject(scaled);
         return;
     }
+    /* 图像列表复制缩放结果。添加后可销毁临时位图，原预览仍需保留以便 DPI 变化时重绘。 */
     int image = ImageList_Add(s->images, scaled, NULL);
     DeleteObject(scaled);
     if (image < 0) return;

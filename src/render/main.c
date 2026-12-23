@@ -22,6 +22,7 @@ static unsigned number(const char *s)
 static unsigned char straight(unsigned channel, unsigned alpha)
 {
     if (!alpha) return 0;
+    /* 撤销预乘前已排除零透明度。加上除数的一半，使整数除法按最接近的值取整。 */
     unsigned n = (channel * 255 + alpha / 2) / alpha;
     return n > 255 ? 255 : (unsigned char)n;
 }

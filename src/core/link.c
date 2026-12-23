@@ -29,11 +29,13 @@ bool tg_parse_link(const char *input, tg_set_name *result)
         return false;
     }
 
+    /* name 先借用输入中的一段，不分配临时字符串。校验通过前不写 result。 */
     const char *name = input;
     const char host[] = "https://t.me/";
     const char path[] = "addstickers/";
     bool is_link = starts_with_host(input, host);
     if (is_link) {
+        /* host 是数组，sizeof 包括末尾的空字符。实际要跳过的前缀少一个字节。 */
         name += sizeof(host) - 1;
         if (strncmp(name, path, sizeof(path) - 1) != 0) {
             return false;
@@ -54,6 +56,7 @@ bool tg_parse_link(const char *input, tg_set_name *result)
         }
     }
 
+    /* 末尾的斜杠不属于包名。只复制有效字节，再自行补上结束符。 */
     memmove(result->name, name, length);
     result->name[length] = '\0';
     return true;

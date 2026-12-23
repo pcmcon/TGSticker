@@ -46,6 +46,7 @@ tg_result tg_webm(const tg_bytes *source, bool gif, const tg_options *options, t
     int n = snprintf(filter, sizeof(filter), "[0:v:0]%strim=end_frame=301,%sformat=rgba%s[out]",
         timing, scale, gif ? TG_GIF_PALETTE : "");
     if (n < 0 || (size_t)n >= sizeof(filter)) return (tg_result){TG_INTERNAL, "滤镜参数过长。"};
+    /* 每个元素是一个独立参数，末尾 NULL 标记结束。仅允许 pipe 协议，输入不能指定外部资源。 */
     char *args[] = {
         "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "pipe",
         "-f", "matroska", "-threads", "2", "-max_pixels", "1048576", "-c:v", "libvpx-vp9",

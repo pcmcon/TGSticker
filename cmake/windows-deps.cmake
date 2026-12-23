@@ -5,6 +5,7 @@ endif()
 
 set(root "${CMAKE_CURRENT_LIST_DIR}/../build-deps")
 file(MAKE_DIRECTORY "${root}")
+# 本地缓存也必须核对摘要。文件同名并不保证它来自预期版本或已下载完整。
 function(unpack archive url sha256)
     set(path "${root}/${archive}")
     if(NOT EXISTS "${path}")
@@ -28,6 +29,7 @@ unpack(libpng-1.6.59.tar.gz https://codeload.github.com/pnggroup/libpng/tar.gz/r
 unpack(libwebp-1.6.0.tar.gz https://codeload.github.com/webmproject/libwebp/tar.gz/refs/tags/v1.6.0
     93a852c2b3efafee3723efd4636de855b46f9fe1efddd607e1f42f60fc8f2136)
 
+# 每个依赖有独立的构建目录，共享安装前缀。顶层项目只需查找安装后的头文件和库。
 function(build_dependency name)
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${root}/${name}" -B "${root}/${name}-build"
         -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=${root}/prefix"

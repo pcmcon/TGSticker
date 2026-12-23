@@ -1,165 +1,237 @@
-# 跟着一条下载命令学习 C
+# 用 TGSticker 学 C17 和工程实践
 
-先按 [README](../README.md) 构建 CLI，再沿下载命令跟踪到原件落盘和透明 PNG 编码。离线练习可使用[自制测试样本](../tests/ASSETS.md)。example 是占位名，真实下载需要自己的 Bot Token 和有效包名。只读源码或运行本地测试时无需账号。
+第一次读代码，只做一件事：判断 `Cat_42` 为什么能通过校验，`Cat-42` 为什么不行。打开 [测试输入](../tests/test_link.c)，再打开 [判断规则](../src/core/link.c)。先读十几行，不必先弄懂网络、窗口或整个 `main()`。
 
-```powershell
-.\build\tgsticker.exe download https://t.me/addstickers/example --select "1,3-5"
-```
+## 怎么使用这条路线
 
-## 1. 从程序入口找到参数
-
-从 [main.c](../src/cli/main.c) 的 `main()` 开始。Linux 和 macOS 直接将 `argc` 与 `argv` 传到 `run_cli()`。其中 argc 是参数数量，argv 指向一个字符串指针数组。
-
-Windows 从 [windows.c](../src/platform/windows.c) 的 `wmain()` 进入。这里用 UTF-16 接收参数，再转换成 UTF-8 交给同一个 `run_cli()`。函数末尾的 cleanup 会释放转换得到的每个字符串以及指针数组。试着对照循环想一想，如果第三次转换失败，需要释放几个字符串？
-
-| 下标 | 参数 | 用途 |
+| 进度 | 要解决的问题 | 可观察的结果 |
 | --- | --- | --- |
-| 0 | 程序路径 | 启动的可执行文件 |
-| 1 | download | 决定子命令 |
-| 2 | 贴纸链接 | 待校验的输入 |
-| 3 | --select | 带值选项 |
-| 4 | 1,3-5 | 选择表达式 |
+| [1](#1-字符与控制流) · [2](#2-字符串指针与结构体) · [3](#3-声明编译与链接) | 一串字符如何变成可信的包名和一组编号？ | 能手算数组，能单独运行核心测试 |
+| [4](#4-命令行与输入校验) · [5](#5-内存文件与错误路径) | 哪一步拒绝错误输入？取消时谁保护旧文件？ | 退出码、透明 PNG、临时文件清理 |
+| [6](#6-http代理与-tls) · [7](#7-并发线程与子进程) · [8](#8-win32-消息与窗口) | 网络请求、转换和界面如何配合？ | 能画出一次下载和取消的时间线 |
+| [9](#9-用-cmake-和-ctest-跨平台构建) · [10](#10-用-git-读项目演进) | 如何构建、验证并解释一个历史版本？ | 能定位引入一项行为的提交和测试 |
 
-## 2. 区分借用和复制
-
-进入 [args.c](../src/cli/args.c) 的 `parse_args()`。调用方把局部变量 args 的地址传给它，因此函数可以填充这个结构体。
-
-`args->selection = value` 只保存了指向原字符串的指针。它的有效期依赖 argv，解析函数不会释放这段内存。参数冲突会返回固定诊断文本，避免把输入中的敏感内容复制到错误输出。
-
-## 3. 从链接中取出名称
-
-[link.c](../src/core/link.c) 的 `tg_parse_link()` 先识别 HTTPS 和指定主机，再检查路径、名称长度及字符集。这里不访问网络。
-
-`tg_set_name` 的数组有 65 个字节。最长名称占 64 个字节，最后还需要一个空字符标记结尾。名称通过全部检查后才复制，所以结果不依赖原始链接的生命周期。
-
-## 4. 把编号映射到数组
-
-[selection.c](../src/core/selection.c) 的 `read_index()` 使用 `const char **cursor`，以便把调用方手里的指针推进到分隔符。它在乘十之前检查上限，避免过大的十进制数发生回绕。
-
-CLI 第一次调用 `tg_parse_selection()` 时传入空的输出指针。此时只扫描数字和分隔符，极大的范围也不会触发巨量分配。下载时会用实际包长度再调用一次。可以在 [test_selection.c](../tests/test_selection.c) 中观察已知包长度时的行为。
-
-| 用户编号 | 1 | 2 | 3 | 4 | 5 |
-| --- | --- | --- | --- | --- | --- |
-| 数组下标 | 0 | 1 | 2 | 3 | 4 |
-| 选择 1,3-5 | 是 | 否 | 是 | 是 | 是 |
-
-重复的编号会把同一位置再次设为 true。按数组下标从小到大遍历，就能保持原始编号顺序。解析失败时，调用方必须丢弃可能只写了一部分的数组。
-
-## 5. 沿着网络请求阅读代码
-
-回到 `run_cli()`。把范围改成 5-3 会提前返回 2。语法正确时，`load_config()` 先调用 [config.c](../src/core/config.c) 设置默认值、读取 JSON，再用命令行选项覆盖。注意 `retry_set` 单独记录是否传过重试次数，因为 0 也有意义。
-
-`execute()` 向 `tg_open()` 传入配置和回调。会话借用配置，配置的生命周期必须覆盖所有请求。跟进 [telegram.c](../src/core/telegram.c) 中的 `tg_get_set()`，它经由 `api()` 请求贴纸列表。cJSON 把响应解析成一棵树。程序复制需要保留的字段，再释放整棵树。此后访问贴纸列表不会引用已释放的 JSON 内存。
-
-[http.c](../src/core/http.c) 的 `tg_http()` 通过 `prepare()` 组装单个请求并控制重试。`configure()` 每次重置句柄后重新设置代理和 TLS。接收回调可能被调用多次，注意它如何根据剩余容量拒绝过大的响应。失败由 HTTP 层释放缓冲区，成功则交给调用方。调试时避免记录含凭据的请求地址。
-
-## 6. 跟踪每张贴纸如何保存
-
-[download.c](../src/core/download.c) 的 `tg_download()` 根据实际总数生成布尔数组。选中第 3 张时保留原编号 003。已有文件按策略跳过，其他情况调用 `tg_fetch_batch()` 获取文件路径和原始字节。远端路径只用于请求，本地文件名由列表编号和媒体类型构成。
-
-[files.c](../src/platform/files.c) 的 `tg_save()` 独占创建同目录临时文件，写入并关闭，检查取消标记，最后才提交。查看 [test_files.c](../tests/test_files.c) 中的回调，观察如何模拟最晚一次取消并验证旧成品仍在。下载结束后依次释放原件缓冲区、选择数组、贴纸列表和网络句柄。
-
-## 7. 观察静态转换怎样复用下载逻辑
-
-在仓库根目录运行下面的命令。测试样本是一个 4×2 的无损 WebP，输出文件在构建目录内，原件保持不变。
+**准备**　使用仓库根目录和 PowerShell。如果已有 `build-cli-only`，直接构建下面的 `test_link`。首次构建请先按 [README](../README.md#从源码构建) 准备依赖，再运行以下配置命令。若暂时没有这些依赖，可以先做纸上实验，或按[第 10 课](#10-用-git-读项目演进)阅读不依赖第三方库的第一阶段。目录名对应某次 CMake 配置，可按本机实际目录替换。以下实验不需要 Telegram 账号或外部代理。
 
 ```powershell
-.\build\tgsticker.exe convert .\tests\alpha.webp --format png --output .\build\demo
-ctest --test-dir build -R "core.png|cli.convert_files" -V
+# 仅当尚未配置 build-cli-only 时执行这一行
+cmake -S . -B build-cli-only -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build-cli-only --target test_link
+ctest --test-dir build-cli-only -R '^core[.]link$' -V
 ```
 
-在 [main.c](../src/cli/main.c) 中跟进 `execute()`。它遇到 convert 就直接调用 [convert.c](../src/core/convert.c) 的 `tg_convert()`，因此无需读取 Token 或创建网络句柄。单文件和目录模式都调用 `visit()`。目录模式下平台层负责枚举，核心库根据扩展名选择处理方式。每次只读取一个文件。
+`--target` 只构建指定目标及其依赖。`-R` 按测试名筛选，`-V` 显示详细过程。检查输出确实列出了要跑的测试。只构建过 `test_link` 时，做后续实验前先运行 `cmake --build build-cli-only`。
 
-本地文件和网络收到的原始字节最终进入 [png.c](../src/core/png.c) 的 `tg_webp_to_png()`。先用 `WebPGetFeatures()` 读尺寸和动画标志，再决定是否解码。宽高与像素总量都有限制，避免很小的压缩文件迫使程序分配巨大的像素缓冲区。
+**先认清三种返回值**　同一个数字在不同接口里的意义不同。`tg_parse_link()` 返回布尔值，`true` 表示通过。`parse_args()` 返回诊断字符串的地址，`NULL` 表示没有错误。`run_cli()` 返回给操作系统的整数中，0 表示成功。判断一行 `if` 之前，先看被调用函数的声明。
 
-每个像素包含红、绿、蓝和透明度四个字节。样本中有一个像素是 `(210, 85, 7, 128)`。如果提前把颜色乘以透明度，红色就会降到约 105。写入 PNG 后显示程序还会按透明度合成背景，边缘就会偏暗。因此这里将原始 RGBA 直接交给 libpng。[test_png.c](../tests/test_png.c) 重新解码成品，对比尺寸和全部 32 个像素字节。
+**读法**　先写下预测，再运行实验，最后找出决定结果的那行代码。遇到复杂函数，先标出输入、输出、失败出口和最后一次使用资源的位置。需要沿着真实命令追踪时，打开[实例追踪](learning/TRACE.md)。
 
-注意两个缓冲区的释放方式。WebP 解码器返回的像素数组由 `WebPFree()` 释放。PNG 字节数组由程序自己分配，编码成功后交给调用方，写入结束再用 `free()` 释放。两种入口共用 `tg_write_output()` 和 `tg_save()`，所以重名、临时文件和取消逻辑保持一致。
+## 1. 字符与控制流
 
-## 8. 从 Win32 窗口进入同一个核心库
+**前置**　会打开文件、搜索函数名即可。函数是一段有名字的代码，调用时传入参数，`return` 把结果交还给调用者。
 
-从 [GUI 入口](../src/gui/win32/main.c) 的 `wWinMain()` 开始。它初始化 COM，在栈上创建 `gui_state`，然后创建主窗口。消息循环中 `GetMessageW()` 等待消息，`IsDialogMessageW()` 处理 Tab 等键盘导航，其余消息通过 `DispatchMessageW()` 交给窗口过程。窗口退出前，这份状态始终有效。
+**顺序**　[测试的 main()](../tests/test_link.c) → [is_name_char() → tg_parse_link()](../src/core/link.c)。先从 `size_t length = strlen(name)` 往下读，暂时跳过识别网址的部分。
 
-[window.c](../src/gui/win32/window.c) 的 `window_proc()` 在 WM_CREATE 中把状态指针存入 GWLP_USERDATA。点击「解析」后，WM_COMMAND 进入 `start()`。主线程负责读取控件，把地址、凭据和配置复制到堆上的 `gui_job`，再用 `_beginthreadex()` 启动工作线程。下载时会从复选框生成按原编号排列的选择串，交给和 CLI 相同的 `tg_download()`。
+**读懂设计**　`char c` 是一个字符，`'A'` 是字符常量，`"A"` 是带结束标记的字符串。`bool` 表示真或假。`&&` 要求两边都成立，`||` 只需一边成立。检查名称的 `for` 循环从 0 开始，条件 `i < length` 保证只读有效字符。遇到非法字符立即返回 `false`，后面的复制不会发生。
 
-[worker.c](../src/gui/win32/worker.c) 的 `run_job()` 独占网络会话。工作线程用 `PostMessageW()` 通知主线程，自己不操作控件。请沿下面的顺序观察对象的所有权。
+第一次遇到 `size_t` 时，可把它看作用来表示长度和下标的无符号整数类型。`size_t i = 0` 声明变量并赋初值，`++i` 让它加一。`name[i]` 取出下标为 i 的字符。空字符串长度为 0，不能先去读 `name[length - 1]`。在源码里找到保护这一访问的 `length > 0`。
 
-| 消息 | 主线程如何处理 |
-| --- | --- |
-| WM_TG_SET | 接收列表。工作线程在预览期间继续只读访问，完成前不能释放或替换它 |
-| WM_TG_IMAGE | 接管单张位图，存入预览缓存。若消息投递失败，工作线程负责删除位图 |
-| WM_TG_PROGRESS | 根据完成数和贴纸编号更新进度条及状态文字 |
-| WM_TG_DONE | 等待线程返回，关闭线程句柄，释放任务结构和选择串 |
+**实验**　给 `Cat-42` 写出下标 0、1、2、3 对应的字符。再看测试里的 64 和 65 字节边界，预测哪一个会在循环前被拒绝。运行上面的 `core.link` 测试。测试没有逐个打印输入时，去看失败分支里的 `return 1`。
 
-在 [controls.c](../src/gui/win32/controls.c) 中，窗口缩放由 WM_SIZE 触发布局计算，WM_DPICHANGED 还会更新系统字体和图标列表。列表只显示 [preview.c](../src/gui/win32/preview.c) 生成的预览。WebP 使用 libwebp 解码，JPEG 使用 Windows WIC 解码。缩略图白底合成与透明 PNG 导出使用不同的缓冲区。
+**验收**　能解释下划线、减号和空格各走哪条分支，以及为什么 64 个字符需要 65 字节的数组。
 
-取消时，主线程通过 `InterlockedExchange()` 设置标志。核心库通过回调读取标志。关闭窗口也走这条路径，直到收到完成消息才销毁窗口，因此进行中的消息仍有接收者。可对照 [test_gui.c](../tests/test_gui.c) 末尾的慢响应测试，观察取消与关闭的差别。
+## 2. 字符串、指针与结构体
 
-## 9. 用测试和 Git 验证理解
+**前置**　能跟踪循环中变量的变化。把地址理解成“到哪里找这个对象”。
+
+**顺序**　[公共声明](../include/tgsticker.h) → [tg_parse_link()](../src/core/link.c) → [read_index() → tg_parse_selection()](../src/core/selection.c) → [测试用例表](../tests/test_selection.c)。
+
+**读懂设计**　结构体把相关字段放在一起。`tg_set_name set;` 创建一个对象，`&set` 取得其地址。函数参数 `tg_set_name *result` 保存该地址，`result->name` 和调用处的 `set.name` 指向同一个数组。局部变量 `name` 则借用输入中的字符。校验完才复制，所以调用结束后输出可以独立使用。
+
+```c
+tg_set_name set;
+bool ok = tg_parse_link("Cat_42", &set);
+```
+
+这是供阅读的调用片段。成功后数组前七个字节是 `C a t _ 4 2 \0`。`'\0'` 是一个数值为零的字符，`NULL` 表示空指针。不要把两者和字符 `'0'` 混在一起。
+
+**实验**　把 `"3-5"` 写在纸上。调用者的 `p` 先指向 `3`，传给 `read_index(&p, count, &first)` 的是变量 `p` 自己的地址。两个函数里都叫 `p` 的局部变量彼此独立。`read_index()` 先用自己的 `p` 扫描，成功时通过 `*cursor = p` 把新位置写回调用者的指针。第一次返回后 `first` 为 3，调用者的指针停在 `-`。继续手算第二次读取，再对照 `ctest --test-dir build-cli-only -R '^core[.]selection$' -V`。
+
+| 输入，假设包内有 5 张 | selected[0..4] | 原因 |
+| --- | --- | --- |
+| `NULL` | 11111 | 没指定范围，默认整包 |
+| `"1,3-5"` | 10111 | 原编号减一得到数组下标 |
+| `"5,2-4,2,3"` | 01111 | 同一位置反复设为真不改变结果 |
+| `"1,6"` | 整体失败 | 第一位可能已写入，调用者应丢弃结果 |
+
+**验收**　能解释为什么要传 `&p`，能独立画出 `"2-2"` 的选择数组，并区分未传范围与空字符串。
+
+## 3. 声明、编译与链接
+
+**前置**　知道函数的参数和返回值，能区分对象与指针。
+
+**顺序**　[tgsticker.h](../include/tgsticker.h) 的声明 → [link.c](../src/core/link.c) 的定义 → [test_link.c](../tests/test_link.c) 的调用 → [顶层构建文件](../CMakeLists.txt) 和 [测试构建文件](../tests/CMakeLists.txt)。
+
+**读懂设计**　头文件告诉编译器怎样调用函数。`#ifndef` 和 `#define` 防止同一份声明被重复展开。每个 `.c` 经预处理和编译得到目标文件，静态库把一组目标文件打包，链接器再把调用和定义连起来。`static` 修饰文件作用域的 `is_name_char` 时，其他源文件不能按这个名字调用它。它仍能通过公共入口被测试。
+
+**实验**　运行 `cmake --build build-cli-only --target test_selection --verbose`。若 Ninja 显示无须重建，可用 `ninja -C build-cli-only -t commands test_selection` 只列出命令。找出编译 `selection.c`、创建 `sticker_core` 静态库和链接 `test_selection` 的步骤。测试程序有自己的 `main()`，不会经过 CLI。
+
+**验收**　能说清“找不到头文件”和“链接时找不到函数定义”分别发生在哪一步，并指出核心库被谁复用。
+
+## 4. 命令行与输入校验
+
+**前置**　了解字符串数组和指针。`argc` 是参数个数，`argv[i]` 是第 i 个参数字符串的地址，程序名占第 0 项。
+
+**顺序**　Windows 从 [wmain()](../src/platform/windows.c) 开始，其他平台从 [main() → run_cli()](../src/cli/main.c) 开始。两条路径汇入 `run_cli()` → [parse_args() → parse_option()](../src/cli/args.c) → `load_config()` → `execute()`。对照 [cli_args](../src/cli/cli.h) 和 [tg_config](../include/tg_download.h)。
+
+**读懂设计**　Windows 入口先根据 UTF-16 输入计算需要的 UTF-8 字节数，再分配空间转换。`cli_args` 借用参数字符串，配置结构体中的数组则保存副本。命令行覆盖 JSON 默认值，`retry_set` 区分“没指定”和“指定为 0”。范围先在不知道包长度时检查语法，后面拿到列表再检查真实上限。
+
+**实验**　逐条运行，立即读取 PowerShell 的 `$LASTEXITCODE`。第一条预期为 0，第二条为 2，均不会发送请求。
 
 ```powershell
-ctest --test-dir build -R core.selection -V
-ctest --test-dir build -R cli.bad_selection -V
-git log --oneline
-git show 09b5a9d -- src/core/selection.c
-git diff 09b5a9d HEAD -- src/cli/main.c
-git status --short
+.\build-cli-only\tgsticker.exe download --help
+$LASTEXITCODE
+.\build-cli-only\tgsticker.exe download example --select 3-1
+$LASTEXITCODE
+ctest --test-dir build-cli-only -R '^cli[.]bad_selection$' -V
 ```
 
-第一个测试直接调用静态库。第二个测试启动完整 CLI，核对退出码和输出流。可以先预测输入 `5,2-4,2,3` 对应的五个布尔值，再到测试源码中核对。
+**验收**　能列出第二条程序命令的五个参数，沿 `run_cli()` 指出为何它没有走到 `tg_open()`。再看 [check_cli.cmake](../tests/check_cli.cmake) 怎样分别检查退出码、标准输出和错误输出。
 
-## 从 WebM 到 GIF
+## 5. 内存、文件与错误路径
 
-在启用动画的构建中，用仓库里的小样本走一遍离线转换。
+**前置**　能读出谁把地址传给谁。局部变量会随函数返回结束生命周期。`malloc(n)` 向运行库申请 n 个字节，失败返回 `NULL`。拿到的内存可以跨越函数返回继续存在，丢失最后一个指针会造成泄漏。这里说的“拥有”是指负责最终释放，“借用”是指只在约定期间使用。
+
+**顺序**　[execute()](../src/cli/main.c) → [tg_convert() → visit() → convert_file() → tg_encode()](../src/core/convert.c) → [tg_webp_to_png()](../src/core/png.c) → `tg_write_output()` → [tg_save()](../src/platform/files.c)。先读单文件路径，再看目录如何通过回调复用 `visit()`。
+
+| 资源 | 谁取得 | 谁释放或接收 |
+| --- | --- | --- |
+| 源文件流 | `read_source()` 调用 `tg_read_file()` | `read_source()` 调用 `fclose()` |
+| WebP 解码像素 | `WebPDecodeRGBA()` | `tg_webp_to_png()` 调用 `WebPFree()` |
+| PNG 字节 | `tg_rgba_to_png()` 调用 `malloc()` | 失败时本函数释放，成功后交给调用方最终 `free()` |
+| 同目录临时文件 | `tg_save()` 独占创建 | 关闭成功、未取消才提交，未提交则清理 |
+
+**实验**　使用 [4×2 自制样本](../tests/ASSETS.md) 运行两次同一条转换命令。初始输出目录为空时应先保存，再跳过。已有文件会在第一次就跳过。
 
 ```powershell
-.\build-animation\tgsticker.exe convert .\tests\alpha.webm --format gif --size 32 --fps 10 --output .\build-animation\demo --on-conflict overwrite
-.\build-animation\tgsticker.exe convert .\tests\alpha.webm --format png --frame 5 --output .\build-animation\demo --on-conflict overwrite
+.\build-cli-only\tgsticker.exe convert .\tests\alpha.webp --format png --output .\build-cli-only\lesson
+ctest --test-dir build-cli-only -R '^core[.](png|files)$' -V
 ```
 
-1. [main.c](../src/cli/main.c) 的 `execute()` 把三个整数放进 `tg_options`。0 表示没有指定。GUI 则在主线程复制控件值，由 [worker.c](../src/gui/win32/worker.c) 在工作线程构造同样的选项。
-2. [convert.c](../src/core/convert.c) 的 `tg_format()` 先解析 auto。下载和离线入口都把原始字节借给 `tg_encode()`。静态图片仍走 libwebp 和 libpng，只有启用动画时才编译 WebM 分支。
-3. [webm.c](../src/core/webm.c) 将用户帧号减一，得到 FFmpeg 滤镜使用的编号。GIF 分支在缩放后拆成两路，一路为当前帧生成调色板，另一路应用它。每帧独立选色能减少缓存，颜色在帧间也可能有轻微变化。
-4. [process.c](../src/platform/process.c) 将两个临时文件接到子进程标准输入和输出。FFmpeg 只见到 pipe:0 和 pipe:1。父进程定期检查取消标记，等子进程退出再读取输出，关闭文件后系统回收临时数据。Windows 用指定的程序路径和受限句柄列表，POSIX 用 posix_spawnp。子进程只收到最小环境。
-5. 编码成功后，调用方拥有输出缓冲区。它用 `tg_write_output()` 按重名策略安全落盘，再用 free 释放内存。转换失败时 [download.c](../src/core/download.c) 尝试保留原件，取消则直接清理。保留原件仍计入转换失败。
+**验收**　对照 [取消测试](../tests/test_files.c) 解释 `options.context = &seen` 如何把结果传回来。说明为何 `fwrite` 成功后仍要检查 `fclose`，以及跳过文件为什么能返回成功但 `written` 为假。
 
-[webm.py](../tests/webm.py) 检查 64×32 的五帧透明样本。每一帧左边的透明像素分别为 16、20、24、28、32 个。缩小并加倍帧率后应得到 32×16、10 帧、1 秒的循环 GIF。试着把 PNG 帧号改成 6，确认错误不会覆盖旧文件。
+## 6. HTTP、代理与 TLS
 
-## 第五阶段续篇：从 TGS 到 GIF
+**前置**　理解结构体、动态内存和回调。回调就是把函数地址交给库，等事件发生时由库调用。HTTP 是请求和响应的约定，TLS 提供传输加密及服务器身份验证。代理是程序与目标之间的中间节点。
 
-先在仓库根目录按 README 构建 TGS 版，然后使用自制样本，在同一目录查看两种输出。
+**顺序**　[会话接口](../include/tg_download.h) → [tg_get_set() → api()](../src/core/telegram.c) → [tg_http() → prepare() → configure() → receive() → finish()](../src/core/http.c) → `parse_api()`。先看单请求，再看下一课的批量请求。
+
+**读懂设计**　`tg_open()` 准备会话，真正传输时 libcurl 可多次调用 `receive()`，每次只交出一块数据。`length` 是已收到的字节数，`capacity` 是当前空间，`limit` 是允许的最大正文长度。扩容用临时指针接住 `realloc` 的结果，因为失败时旧内存仍需释放。解析 JSON 时，`cJSON_DetachItemFromObjectCaseSensitive` 使结果子树脱离根节点，因此释放根后仍能读取子树。
+
+**实验**　对照 `configure()` 和 [回环服务](../tests/local_https.py) 的 `exercise_proxies()`，画三条路径。环境设有代理和 `NO_PROXY=*` 时，自动模式允许绕过，手动模式用空的 `CURLOPT_NOPROXY` 清除绕过规则，直连模式用空的 `CURLOPT_PROXY` 禁用代理。若已按 README 开启 `TG_TEST_HTTPS`，运行 `ctest --test-dir build-tgs -R '^local[.]https$' -V`。未启用时只跟读即可，勿为实验修改真实代理或关闭证书验证。
+
+**验收**　能区分代理要求认证的 407、目标拒绝 Token 的 401 和限流的 429。能解释为何 HTTPS 代理还要单独验证代理证书，以及传输完成后仍要检查 HTTP 状态和 JSON。
+
+## 7. 并发、线程与子进程
+
+**前置**　知道回调和资源生命周期。线程是同一进程内的一条执行路径。子进程有独立的地址空间。并发表示多项任务的等待或执行时间可以重叠。
+
+**顺序**　[原编号和输出计划](../src/core/download.c) 的 `tg_download()` → [tg_fetch_batch()](../src/core/telegram.c) → [tg_http_batch() → run_round()](../src/core/http.c) → `save_one()`。遇到动画，再跟 [tg_tgs()](../src/core/tgs.c) 或 [tg_webm()](../src/core/webm.c) 到 [tg_run_media() → launch()](../src/platform/process.c)。
+
+**读懂设计**　一个 easy 句柄代表一次传输所需的状态，Multi 可以在同一个任务线程里推进多个句柄。先并发查询文件路径，再并发下载原件，最后按计划顺序转换和保存。这样等待 FFmpeg 时不需要继续驱动同一批网络连接。缺点是慢请求会拖住同批进度。每个请求可独立失败，调用方还要检查整批是否必须中止。
+
+**实验**　假设选择 `1,3-5`，并发数为 2，所有文件均不存在。第一批的下标 0、1 对应编号 1、3。让 3 先返回，1 收到可重试的 429。画出哪个槽保留成功结果，哪个槽进入重试，编号 4 最早何时能开始。用 [exercise_batches()](../tests/local_https.py) 的屏障测试核对。它通过等待指定数量的请求到达，验证确有重叠。
+
+**验收**　能区分“第 2 个完成”和“编号 2”。能说明 `poll_child()` 的三种返回值，以及为何一个子进程失败时还要回收另一个。启用完整构建后可运行 `ctest --test-dir build-tgs -R '^core[.]cancel_' -V`，再读[管道和像素转换实例](learning/TRACE.md#从-tgs-到-gif)。
+
+## 8. Win32 消息与窗口
+
+**前置**　会判断对象何时失效。窗口句柄 `HWND` 是系统用来标识窗口的值。消息包含事件类型和附加参数，窗口过程根据类型解释它们。
+
+**顺序**　[入口 wWinMain()](../src/gui/win32/main.c) → [window_proc()](../src/gui/win32/window.c) → [create_controls() 和 layout()](../src/gui/win32/controls.c) → `command()`、`start()` → [run_job()](../src/gui/win32/worker.c) → `finish()`。把 [gui_state 和 gui_job](../src/gui/win32/gui.h) 放在旁边对照。
+
+**读懂设计**　`GetMessageW` 等待消息，`DispatchMessageW` 将消息交给窗口过程。主线程负责控件，工作线程处理耗时任务。`PostMessageW` 把参数放进队列就返回，不能假定接收方已经用完它们。`WM_TG_PROGRESS` 传两个数，`WM_TG_IMAGE` 传位图句柄，`WM_TG_SET` 传结构体地址，三者的释放规则不同。
+
+**实验**　用 `ctest --test-dir build-gui -R '^gui[.]window$' -V` 观察隐藏窗口用例。再跟读 [integration()](../tests/test_gui.c) 里的慢下载关闭场景，该场景属于另一个测试 `gui.https`。画出 `WM_CLOSE → stop() → cancelled() → WM_TG_DONE → finish()`。找出等待线程、关闭句柄和销毁窗口的位置。
+
+**验收**　能说明为什么 `gui_state` 可以放在入口函数的栈上，而 `gui_job` 不能放在 `start()` 的栈上。能分别指出位图投递失败、成功和窗口正在关闭时由谁释放它。
+
+## 9. 用 CMake 和 CTest 跨平台构建
+
+**前置**　能区分编译、链接与运行。CMake 根据选项生成构建规则，Ninja 执行规则，CTest 按注册的测试运行并汇总。
+
+**顺序**　[顶层 CMakeLists.txt](../CMakeLists.txt) 的 `project`、`option`、`add_library`、`target_link_libraries`、`add_cli` → [GUI 目标](../src/gui/win32/CMakeLists.txt) → [测试注册](../tests/CMakeLists.txt) → [命令行断言](../tests/check_cli.cmake)。
+
+**读懂设计**　`PUBLIC include` 会把公共头文件的搜索路径传给使用核心库的目标。库内部使用的第三方头文件路径设为 `PRIVATE`。同名的 `tg_save()` 在平台层调用不同的辅助实现，核心层不必了解 Windows 宽字符路径或 POSIX 文件接口。只有启用 TGS 才探测 C++ 工具链，渲染器通过 C 接口使用静态 rlottie。
+
+**实验**　执行下列只读查询。两个目录都已配置时，对比测试清单；只有 CLI 时先观察第一组即可。
 
 ```powershell
-.\build-tgs\tgsticker.exe convert .\tests\alpha.tgs --format gif --output .\build-tgs\demo --on-conflict overwrite
-.\build-tgs\tgsticker.exe convert .\tests\alpha.tgs --format png --frame 5 --output .\build-tgs\demo --on-conflict overwrite
+ctest --test-dir build-cli-only -N
+ctest --test-dir build-tgs -N
+cmake -N -L build-tgs
 ```
 
-1. 从 [convert.c](../src/core/convert.c) 的 `tg_encode()` 跟到 [tgs.c](../src/core/tgs.c)。`unpack()` 用 zlib 的 gzip 模式解压，额外预留一个字节放字符串结束标记。先检查压缩流结束、长度和内嵌零字节，避免 JSON 解析器只处理前半段。
-2. `inspect()` 读取画布、帧率、起点 ip 和终点 op。op 不算在播放范围内。样本从 0 到 5，一共五帧，命令行第 5 帧对应渲染器的下标 4。放大或缩小时，核心库先算好目标尺寸，直接渲染矢量图。
-3. [process.c](../src/platform/process.c) 的 `tg_run_media()` 有三种调用。WebM 只启动 FFmpeg，TGS 提取 PNG 只启动 tg-render，TGS 转 GIF 同时启动二者。最后一种情况用单向管道把原始帧从渲染器交给 FFmpeg。父进程关闭它自己的两端，否则写入者结束后读取者可能一直等不到 EOF。父进程轮询两个子进程，失败、取消或超时会回收仍在运行的进程。
-4. [渲染器](../src/render/main.c) 是一个独立 C17 程序，静态链接第三方 C++ 库 rlottie 并调用 C 接口。它从标准输入读取 JSON，每次渲染都复用一个像素缓冲区。512×512 的 180 帧原始数据共有 180 MiB，缓冲区只需 1 MiB，另外还有动画模型、管道和编码器占用。
-5. rlottie 的颜色带有预乘透明度。像素值 0x80800000 表示半透明红色。将红色 128 乘以 255，再除以透明度 128，可还原为 255。Alpha 为零时直接清零，避免除零。PNG 保留半透明，GIF 只能选择透明或不透明。
+**验收**　能从 `TG_BUILD_GUI`、`TG_ENABLE_ANIMATION`、`TG_ENABLE_TGS` 预测会生成哪些程序。能解释 `BUILD_TESTING` 与 `TG_TEST_HTTPS` 的区别，并指出测试专用 HTTP 实现为什么不能编进正式 CLI。
 
-[tests/tgs.py](../tests/tgs.py) 会临时把 CLI 单独放进空目录，再加入渲染器，分别验证缺失组件、无 FFmpeg 提帧、透明背景、帧数、时长和损坏输入。[取消测试](../tests/test_cancel_tgs.c) 使用不读取管道的模拟编码器，让渲染器在写入时阻塞，检查父进程能否正常结束任务。
+## 10. 用 Git 读项目演进
 
-## 第六阶段 6.1  从代理地址到连接检查
+**前置**　知道源码目录和构建目录的区别。一次提交记录项目快照和父提交。分支是会随开发移动的名字，标签常用来标记一个版本，`HEAD` 表示当前检出的提交或所在分支。
 
-以 `tgsticker check -x socks5h://127.0.0.1:1080` 为例，端口应替换为本机的实际代理端口。只读代码时无需运行联网命令。
+**顺序**　先读第一行的两个解析函数，再比较相邻功能阶段。表中列出截至 `b56381c` 的 12 次提交。标签栏的“—”表示核对时没有指向该提交的版本标签。程序版本来自 [CMakeLists.txt](../CMakeLists.txt)，与标签分别维护。
 
-1. [args.c](../src/cli/args.c) 解析 `-x` 并拒绝含 @ 的代理地址。[main.c](../src/cli/main.c) 将模式设为手动。GUI 从「手动代理」和独立的账号、密码输入框取得同样的信息。
-2. [http.c](../src/core/http.c) 的 `tg_open()` 初始化 libcurl 后用 `select_proxy()` 匹配协议表。会话只保存指向静态表的指针。表的生命周期覆盖整个程序，不需要复制或释放。HTTPS 代理需要检查运行时能力，SOCKS5 凭据按字节数限制长度。
-3. 每次请求都会重置句柄，`configure()` 要重新设置代理类型、认证、TLS 和 `CURLOPT_NOPROXY`。这里的空字符串表示不允许环境中的 NO_PROXY 绕过手动代理。强制直连时设置的却是 `CURLOPT_PROXY` 为空，两者作用不同。
-4. HTTP 和 HTTPS 代理通过 CONNECT 建立隧道。HTTPS 代理还有一层独立的证书校验。SOCKS5 握手不返回 HTTP 状态码，不能只看 CONNECT 200。手动 SOCKS 隧道经过目标 TLS 验证后可确定连接成功。CLI 与 GUI 从同一个 `tg_check_report` 读取结果。
-5. 打开 [local_https.py](../tests/local_https.py) 的 `exercise_proxies()`。它给两种 SOCKS 模式使用同一个 localhost 目标。观察 `socks_handshake()` 中的地址类型，SOCKS5 发送回环 IP，SOCKS5H 发送域名。HTTPS 代理测试使用两张不同的临时证书，分别验证在发出 CONNECT 前和发出 Telegram 请求前拒绝错误证书。测试不会访问 Telegram。
+| 提交 | 标签 | 当时增加或整理的内容 | 重点文件与学习问题 |
+| --- | --- | --- | --- |
+| `09b5a9d` | — | CLI 骨架、核心库和离线测试 | `src/core/link.c`、`src/core/selection.c`。函数如何用布尔返回值和指针交付结果？ |
+| `9e65021` | `v0.2.0-dev` | Telegram、HTTP 代理、串行下载 | `src/core/http.c`、`src/core/download.c`。会话、字节缓冲区和错误由谁管理？ |
+| `e626f67` | `v0.3.0-dev` | 透明 PNG 和离线转换 | `src/core/png.c`、`tests/test_png.c`。怎样跨库传递像素且用正确的函数释放？ |
+| `cdaa379` | `v0.4.0-dev` | Win32、预览和取消 | `src/gui/win32/window.c`、`src/gui/win32/worker.c`。如何用消息传递任务结果？ |
+| `7808aab` | — | 首次加入交接记录 | `docs/HANDOFF.md`。怎样区分已验证平台和设计目标？ |
+| `969136a` | `v0.5.0-dev` | WebM 转换及 FFmpeg 子进程 | `src/core/webm.c`、`src/platform/process.c`。参数数组如何交给子进程？ |
+| `df7dded` | — | 统一开发包命名 | `README.md`。文件名变化与功能变化如何区分？ |
+| `b3a4431` | `v0.6.0-dev` | TGS 和独立渲染器 | `src/core/tgs.c`、`src/render/main.c`。如何逐帧传输而不缓存整段动画？ |
+| `e236b58` | `v0.6.1-dev` | SOCKS5、SOCKS5H 和 HTTPS 代理 | `src/core/http.c`、`tests/local_https.py`。协议表怎样影响代理选择与 DNS 测试？ |
+| `2aad82f` | — | v0.6.2-dev 并发下载 | `src/core/download.c`、`src/core/http.c`。用数组和句柄怎样把响应配回原编号？ |
+| `c849bcd` | — | 仓库规范与隐私 | `.gitattributes`、`.gitignore`。怎样保护二进制样本并排除构建缓存？ |
+| `b56381c` | — | 开源准备与发行许可 | `CMakeLists.txt`、`THIRD_PARTY_NOTICES.md`。安装阶段如何随程序分发许可资料？ |
 
-## 第六阶段 6.2  并发下载如何保留原始编号
+**实验一：只读比较。** 在当前仓库根目录运行。`提交:路径` 读取那个快照的完整文件，`-- 路径` 把差异限制在指定文件。以下命令不会切换工作区。
 
-以 `tgsticker download example --select 1,3-5 --concurrency 2` 为例。假定输出目录为空，第一批处理 001、003，第二批处理 004、005。
+```powershell
+git status -sb
+git log --reverse --oneline --decorate
+git for-each-ref --format="%(refname:short) %(objectname:short)" refs/tags
+git show 09b5a9d:src/core/selection.c
+git show --stat 2aad82f
+git diff v0.6.1-dev 2aad82f -- src/core/download.c
+git diff
+git diff --cached
+```
 
-1. [download.c](../src/core/download.c) 的 `tg_download()` 依次填充两个数组。`plans[i]` 记录原编号和输出格式，`requests[i]` 保存同一项的请求与响应。数组下标只代表本批中的位置。已存在且应跳过的项不填 `value`，不会发出网络请求。
-2. [telegram.c](../src/core/telegram.c) 的 `tg_fetch_batch()` 先为本批请求 getFile，解析 JSON 并复制校验过的相对路径，再请求文件字节。`parse_api()` 释放 JSON 缓冲区，因此函数返回后必须清空对应的 `body`，避免稍后重复释放。路径数组在函数返回前始终有效。
-3. [http.c](../src/core/http.c) 的 `run_round()` 把每个 easy 句柄加入同一个 Multi 句柄。`curl_multi_perform()` 推进传输，`curl_multi_poll()` 等待网络事件，`curl_multi_info_read()` 读出完成消息。假如 003 先返回，通过句柄找到下标 1，响应仍属于 003。移除句柄后消息会失效，应先读取结果。
-4. 单次请求的 `finish()` 判断代理、TLS、HTTP 错误和限流。仅可重试的项进入下一轮，各项的等待时间取最大值。每轮结束后才开始等待，期间每隔最多 100 毫秒检查取消。遇到不可恢复的批次错误，用 `fatal` 指出出错编号并回收其他句柄。
-5. 网络阶段结束后，`save_one()` 按原编号检查文件头、转换、提交文件。调用方释放原件缓冲区。CLI 回调和 GUI 消息仍由原任务线程顺序发出，FFmpeg 工作期间不会有尚待驱动的下载请求。
+找出旧版 `save_one()` 内的 `tg_fetch()` 和新版 `tg_fetch_batch()` 的调用位置。思考为何需要先制定输出计划。最后两条命令分别比较工作区与暂存区、暂存区与当前提交。未跟踪的新文件默认不会出现在这两份差异中，还要看 `git status`。
 
-可在 [local_https.py](../tests/local_https.py) 中阅读 `exercise_batches()`。同步屏障要求指定数量的请求同时到达，编号 1 等编号 2 先完成，测试同时核对在途峰值、文件内容和进度顺序。
+**实验二：可选，由维护者手动创建独立工作树。** 只有想同时打开或编译旧版时才需要。工作树有独立目录和索引，但共享对象库及引用。以下 `add`、`remove` 会写入 Git 管理信息，不属于 Codex 默认的只读检查。先确认同级目标目录不存在，再逐条执行。
+
+```powershell
+git worktree list
+git worktree add --detach ../TGSticker-lesson-01 09b5a9d
+git -C ../TGSticker-lesson-01 status -sb
+git -C ../TGSticker-lesson-01 show HEAD:README.md
+```
+
+`--detach` 让新工作树直接指向早期提交，不切换当前 `main`。第一阶段只有 CLI 和离线解析测试。`git -C` 只改变那一次 Git 命令的工作目录，终端仍在原仓库。以下命令都从原仓库根目录运行，源码和构建输出都在新工作树下。
+
+```powershell
+cmake -S ../TGSticker-lesson-01 -B ../TGSticker-lesson-01/build -G Ninja -DBUILD_TESTING=ON
+cmake --build ../TGSticker-lesson-01/build
+ctest --test-dir ../TGSticker-lesson-01/build --output-on-failure
+```
+
+仍在原仓库根目录操作。结束时先检查新工作树，包括被忽略的输出。确认没有需要保留的文件后才运行最后一行。遇到拒绝先查原因，不要强制删除。
+
+```powershell
+git -C ../TGSticker-lesson-01 status --short --ignored
+git worktree remove ../TGSticker-lesson-01
+```
+
+**验收**　能解释提交、版本标签、工作区和暂存区的区别，能用一次文件差异说明从串行到并发的变化。日常协作按[交接约定](HANDOFF.md#长期协作约定)执行，审阅、暂存、最终提交说明、提交、标签和推送由维护者负责。

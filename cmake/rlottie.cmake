@@ -19,6 +19,7 @@ endif()
 file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${root}")
 
 # 只修改从固定压缩包解出的构建副本。静态链接无需导入导出符号或 MSVC /MT。
+# 替换前先检查原文。若更新上游后匹配失败，就停止构建，避免悄悄漏掉适配。
 function(replace_text path old new)
     file(READ "${src}/${path}" content)
     string(FIND "${content}" "${old}" pos)

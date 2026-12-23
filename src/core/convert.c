@@ -34,6 +34,7 @@ bool tg_output_exists(const char *base, const char *ext)
 tg_result tg_write_output(const char *base, const char *ext, const tg_bytes *bytes,
                           tg_conflict policy, const tg_options *options, bool *written)
 {
+    /* 跳过也是成功，只有实际生成文件才置为 true。调用方据此区分 saved 和 skipped。 */
     *written = false;
     for (unsigned i = 0; i < 10000; ++i) {
         if (stopping(options)) return cancelled;
@@ -92,6 +93,7 @@ static tg_result read_source(const char *path, tg_bytes *source)
         fclose(file);
         return (tg_result){TG_FILE, "文件为空、不可读或超过 20 MiB。"};
     }
+    /* 先排除 ftell 失败返回的负数，再转为无符号长度，避免把错误值当作巨大容量。 */
     source->length = (size_t)length;
     source->data = malloc(source->length);
     bool ok = source->data && fread(source->data, 1, source->length, file) == source->length;
@@ -209,6 +211,7 @@ tg_result tg_convert(const char *input, const char *output_dir, const tg_config 
                      const tg_options *options, tg_summary *summary)
 {
     *summary = (tg_summary){0};
+    /* 枚举是同步的。把本次转换所需状态集中放在栈上，visit 通过回调参数访问它。 */
     batch job = {.output_dir = output_dir, .config = config, .options = options, .summary = summary};
     path_kind kind = tg_path_kind(input);
     if (kind == PATH_DIRECTORY) {

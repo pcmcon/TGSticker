@@ -106,12 +106,14 @@ const char *tg_config_load(tg_config *c, const char *path)
 
     FILE *file = tg_read_file(path);
     if (!file) return "无法打开配置文件。";
+    /* 多读一个字节用于发现超限。未超限时，这个位置也足够补上字符串结束符。 */
     char data[65537];
     size_t length = fread(data, 1, sizeof(data), file);
     bool failed = ferror(file) || length == sizeof(data);
     fclose(file);
     if (failed) return "配置读取失败或文件超过 64 KiB。";
     data[length] = '\0';
+    /* 拒绝原始及转义的零字节，避免 JSON 字符串交给 C 字符串函数后被提前截断。 */
     if (memchr(data, 0, length) || strstr(data, "\\u0000")) return "配置含有空字符。";
     cJSON *root = cJSON_ParseWithOpts(data, NULL, true);
     bool ok = parse_config(c, root);

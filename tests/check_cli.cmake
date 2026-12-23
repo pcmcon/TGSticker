@@ -1,3 +1,4 @@
+# 清除当前测试进程继承的凭据，避免开发机的真实环境改变无凭据用例的结果。
 unset(ENV{TG_BOT_TOKEN})
 unset(ENV{TG_PROXY_USER})
 unset(ENV{TG_PROXY_PASSWORD})

@@ -24,6 +24,7 @@ static tg_result parse_api(tg_buffer body, cJSON **out)
             ? (tg_result){TG_AUTH, "Bot Token 无效。"}
             : (tg_result){TG_API, "Telegram API 拒绝了请求。"};
     } else {
+        /* 把 result 子树从根节点移出，删除根节点后调用方仍可使用它，最终须单独删除。 */
         *out = cJSON_DetachItemFromObjectCaseSensitive(root, "result");
         if (!cJSON_IsObject(*out)) {
             cJSON_Delete(*out);
@@ -112,6 +113,7 @@ tg_result tg_get_set(tg_session *s, const tg_set_name *name, tg_set *set)
     for (char *p = set->title; *p; ++p) {
         if ((unsigned char)*p < 32 || *p == 127) *p = ' ';
     }
+    /* 数组归 set 所有。逐项复制字段，避免留下指向临时 JSON 树的字符串指针。 */
     set->items = calloc((size_t)count, sizeof(*set->items));
     if (!set->items) {
         result = (tg_result){TG_INTERNAL, "无法分配贴纸列表。"};
@@ -173,6 +175,7 @@ tg_result tg_fetch_batch(tg_session *s, tg_request *requests, size_t count)
         if (!r->value || r->result.code) continue;
         cJSON *file = NULL;
         r->result = parse_api(r->body, &file);
+        /* parse_api 已释放原缓冲区。清空槽，下一轮请求和出错清理都不会再次释放旧地址。 */
         r->body = (tg_buffer){0};
         if (!r->result.code) r->result = copy_path(file, paths[i]);
         cJSON_Delete(file);

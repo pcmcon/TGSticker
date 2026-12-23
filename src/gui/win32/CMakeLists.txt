@@ -14,6 +14,7 @@ if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
     endif()
 endif()
 
+# 调用方用额外参数传入正式入口或测试入口，两者复用相同的窗口、控件和线程实现。
 function(add_sticker_window target)
     set(gui "${PROJECT_SOURCE_DIR}/src/gui/win32")
     add_executable(${target} ${ARGN} "${gui}/window.c" "${gui}/controls.c" "${gui}/worker.c"

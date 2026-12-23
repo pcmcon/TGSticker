@@ -5,6 +5,7 @@
 
 int main(void)
 {
+    /* 每行用例把输入和预期结果放在一起。字符串中的第一个字符对应第 1 张贴纸。 */
     const struct {
         const char *text;
         const char *expected;

@@ -1,4 +1,5 @@
 configure_file(alpha.webp alpha.webp COPYONLY)
+# 循环为每个模块生成独立的测试程序。add_test 注册运行方式，实际执行由 CTest 负责。
 foreach(module IN ITEMS link selection files png)
     add_executable(test_${module} test_${module}.c)
     target_link_libraries(test_${module} PRIVATE sticker_core)
@@ -8,6 +9,7 @@ target_link_libraries(test_png PRIVATE PNG::PNG)
 add_test(NAME cli.convert_files COMMAND "${CMAKE_COMMAND}"
     "-DPROGRAM=$<TARGET_FILE:tgsticker>" "-DTGS=${TG_ENABLE_TGS}" -P "${CMAKE_CURRENT_SOURCE_DIR}/convert.cmake")
 
+# 生成器表达式在生成构建系统时解析出目标路径，不必在测试中猜测目录或 .exe 后缀。
 function(check_cli name code expected)
     add_test(NAME cli.${name} COMMAND "${CMAKE_COMMAND}"
         "-DPROGRAM=$<TARGET_FILE:tgsticker>" "-DARGS=${ARGN}"
@@ -125,6 +127,7 @@ if(TG_TEST_HTTPS)
     find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
     find_program(TG_OPENSSL openssl REQUIRED)
     add_cli(tgsticker_test)
+    # 只为测试目标单独编译允许回环地址的 HTTP 实现。不要把测试宏加到共享核心库。
     target_sources(tgsticker_test PRIVATE ../src/core/http.c)
     target_compile_definitions(tgsticker_test PRIVATE TG_LOCAL_TEST)
     target_include_directories(tgsticker_test PRIVATE "${CJSON_INCLUDE_DIR}")

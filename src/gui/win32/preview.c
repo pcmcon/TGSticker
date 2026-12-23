@@ -91,6 +91,7 @@ HBITMAP decode_preview(IWICImagingFactory *factory, const tg_thumbnail *thumbnai
             SUCCEEDED(IWICBitmapDecoder_GetFrame(decoder, 0, &frame))) {
             bitmap = fit_image(factory, (IWICBitmapSource *)frame);
         }
+        /* 每一步都可能失败。按帧、解码器、流的逆序释放已取得的接口，再由调用方释放输入字节。 */
         if (frame) IWICBitmapFrameDecode_Release(frame);
         if (decoder) IWICBitmapDecoder_Release(decoder);
         if (stream) IWICStream_Release(stream);

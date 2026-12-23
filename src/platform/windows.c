@@ -41,6 +41,7 @@ static char *to_utf8(const wchar_t *text)
 
 int wmain(int argc, wchar_t **wide_argv)
 {
+    /* 每个元素存一个字符串地址。额外一个位置留给参数列表末尾的空指针。 */
     char **argv = calloc((size_t)argc + 1, sizeof(*argv));
     if (!argv) {
         write_windows_text(true, "无法为命令行参数分配内存。\n");

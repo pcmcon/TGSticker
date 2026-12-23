@@ -323,8 +323,10 @@ static tg_result launch(char **renderer, char **encoder, FILE *in, FILE *out,
     } else if (renderer) result = start_child(&render, renderer, true, input, output);
     else result = start_child(&encode, encoder, false, input, output);
 
+    /* 用单调时钟计算两个进程共用的等待时限，不受系统日期调整影响。 */
     unsigned long long start = ticks();
     while (!result.code) {
+        /* 未启动或已正常结束的进程视为完成。只要一方失败，就退出轮询并回收另一方。 */
         int a = poll_child(&render), b = poll_child(&encode);
         if (options->cancelled && options->cancelled(options->context)) result = cancelled;
         else if (a < 0) result = render_error;

@@ -19,6 +19,7 @@ static bool is_help(const char *text)
     return strcmp(text, "--help") == 0 || strcmp(text, "-h") == 0;
 }
 
+/* 先拒绝符号和空白，再检查转换范围及结束位置，避免把 12px 当作 12。 */
 static bool read_number(const char *text, unsigned int *number, bool allow_zero)
 {
     if (*text < '0' || *text > '9') {
@@ -108,6 +109,7 @@ const char *parse_args(int argc, char **argv, cli_args *args)
         return NULL;
     }
 
+    /* 遇到单独的 -- 之后不再识别选项，允许输入以减号开头的文件名。 */
     bool positional_only = false;
     for (int i = 2; i < argc; ++i) {
         const char *key = argv[i];
