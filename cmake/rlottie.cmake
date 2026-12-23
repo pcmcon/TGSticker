@@ -48,3 +48,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -S "${src}" -B "${build}" -G Ninja
 execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build}" -j 6 COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_COMMAND}" --install "${build}" COMMAND_ERROR_IS_FATAL ANY)
 file(COPY "${src}/licenses/" "${src}/COPYING" DESTINATION "${prefix}/licenses/rlottie")
+# MIT 声明引用 AUTHORS。插值实现受 MPL 2.0 约束，交付同一构建副本的源文件。
+file(COPY "${src}/AUTHORS" DESTINATION "${prefix}/licenses/rlottie")
+file(COPY "${src}/src/vector/vinterpolator.cpp" "${src}/src/vector/vinterpolator.h"
+     DESTINATION "${prefix}/licenses/rlottie/src/vector")

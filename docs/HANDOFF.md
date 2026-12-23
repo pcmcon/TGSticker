@@ -1,8 +1,6 @@
 # TGSticker 开发交接
 
-**当前基线为 v0.6.2-dev。第六阶段 6.2 并发下载已完成。后续建议优先验证跨平台构建与发布，具体范围待用户确认。**
-
-新会话先完整阅读 [开发任务书](../TGSticker-Codex.md) 和本文，使用简体中文交流。用户确认继续使用 0.6.x-dev 版本系列，每次只增加末位。第五阶段已支持 TGS 和 WebM 转 GIF、PNG，rlottie 静态链接到 tg-render。FFmpeg 使用外部程序，缺失时由 CLI 和 GUI 提示。使用说明见 [README](../README.md)，源码路线见 [LEARNING](LEARNING.md)。
+当前功能基线为 v0.6.2-dev，已完成第六阶段 6.2 并发下载。下文保留各阶段的构建环境、测试数据和决策，历史包的大小及命令仅适用于对应版本。当前构建方法见 [README](../README.md)，调用路线见 [学习指南](LEARNING.md)，原始目标见 [开发任务书](../TGSticker-Codex.md)。
 
 ## 1. 从哪里继续
 
@@ -19,7 +17,7 @@
 | 6.1 | `v0.6.1-dev` | HTTP、HTTPS、SOCKS5、SOCKS5H 代理及回环验收 |
 | 6.2 | `v0.6.2-dev` | 批次并发下载、统一限流和 GUI 并发设置 |
 
-当前便携包为 `dist/TGSticker-0.6.2-dev-win64.zip`，2,283,623 字节。CLI 1,580,046 字节，GUI 1,681,934 字节，tg-render 1,645,070 字节。导入表仅含系统库和 UCRT。核对 ZIP 包含示例配置、README、许可证及三个程序，无 FFmpeg、测试程序、证书或实际配置。
+开源许可整理前的 6.2 便携包为 `dist/TGSticker-0.6.2-dev-win64.zip`，2,283,623 字节。CLI 1,580,046 字节，GUI 1,681,934 字节，tg-render 1,645,070 字节。导入表仅含系统库和 UCRT。核对 ZIP 包含示例配置、README、许可证及三个程序，无 FFmpeg、测试程序、证书或实际配置。
 
 上一版便携包为 `dist/TGSticker-0.6.1-dev-win64.zip`，2,277,582 字节。CLI 1,575,950 字节，GUI 1,677,326 字节，tg-render 1,645,070 字节。导入表只有系统库和 UCRT。包内没有 FFmpeg、账号配置、测试证书或开发程序。
 
@@ -126,7 +124,7 @@ python tests/webm.py dist/TGSticker-0.5.0-dev-win64/tgsticker.exe
 
 ### TGS 子阶段（v0.6.0-dev，仍属第五阶段）
 
-仅首次或依赖缺失时运行 `cmake -P cmake/rlottie.cmake`。本机已在 build-deps 缓存上游压缩包，固定 Samsung/rlottie 提交 ea06d2f29ba01b8d06c00a838d107f5e484ae59b。校验 SHA-256 后在构建副本中调整 CMake 版本、MinGW 静态导入声明和链接参数，移除图像加载器与 stb，关闭线程、模块及缓存。用 Ninja 生成独立静态库。普通 CMake 配置不下载依赖。
+首次构建、依赖缺失或升级旧许可缓存时运行 `cmake -P cmake/rlottie.cmake`。可在 build-deps 缓存上游压缩包，固定 Samsung/rlottie 提交 ea06d2f29ba01b8d06c00a838d107f5e484ae59b。校验 SHA-256 后在构建副本中调整 CMake 版本、MinGW 静态导入声明和链接参数，移除图像加载器与 stb，关闭线程、模块及缓存。用 Ninja 生成独立静态库。普通 CMake 配置不下载依赖。
 
 ```powershell
 cmake -S . -B build-tgs -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DTG_ENABLE_TGS=ON -DBUILD_TESTING=ON -DTG_TEST_MEDIA=ON -DTG_TEST_HTTPS=ON "-DTG_OPENSSL=$openssl" '-DCMAKE_C_FLAGS=-Werror -fanalyzer'
@@ -187,12 +185,15 @@ python tests/webm.py "$dest/tgsticker.exe"
 Compress-Archive -LiteralPath $dest -DestinationPath "$dest.zip"
 ```
 
-## 7. 会话与提交约定
+### 6.2 开源准备复核
 
-按需读取相关源码和最近失败日志。优先增量构建，先跑相关测试，阶段结束再完整回归。只输出摘要和必要的诊断。中断后先核对 Git 状态、最近构建日志与测试结果，避免重复下载依赖或全盘扫描。
+在 Windows 11 x64 上从本地 `c849bcd` 独立克隆并覆盖待审阅文件。仅复用校验通过的六份上游源码归档，重新构建基础依赖与 rlottie，未使用原有库和 CMake 缓存。沿用第 2 节工具链及第 6.2 节 CTest 分组，CLI Release 56/56、GUI Debug 59/59、GUI + TGS + WebM Release 67/67，后两组各含两项本机 HTTPS 测试。未复测外网下载、真实 Telegram 和其他操作系统。
 
-每阶段通过后更新 README、LEARNING 和本文，记录实际命令、测试证据、未测项及关键决策。只暂存本任务文件，检查 `git diff --cached --check` 和暂存清单后本地提交，不推送。此前机器未配置提交身份，使用单次 `git -c user.name=Codex -c user.email=codex@localhost commit`，未更改全局配置。
+分别安装至空目录。CLI、GUI、完整版各有 15、16、30 个文件。完整版的安装后媒体测试通过，ZIP 为 2,314,271 字节，含对应源码和许可，不含 FFmpeg。此记录对应本次本地复核，包体积会随工具链和文档变化。
 
-### 新会话启动语
+## 7. 手动发行核对
 
-> 继续开发当前目录中的 TGSticker 项目。先完整阅读 TGSticker-Codex.md 和 docs/HANDOFF.md。当前 v0.6.2-dev 已完成第六阶段 6.2 并发下载，先评估下一步跨平台回归与发布方案，确认后再编码。先核对 Git 状态，按需读取相关源码，复用工程、依赖与构建目录，避免冗长日志。使用简体中文交流。
+1. 以 [README 构建说明](../README.md#从源码构建) 为准。使用干净克隆和新的构建目录，离线时只复用脚本指定的已校验源码压缩包。更换依赖或工具链后，重新核对 [第三方声明](../THIRD_PARTY_NOTICES.md) 与实际链接清单。
+2. 运行 CLI、GUI 和完整媒体配置的 CTest。回环测试只使用模拟服务。记录系统、工具链、构建开关、通过数和未测项，避免将设计目标当作实测结果。
+3. 先确认目标目录为空，再执行 `cmake --install`。在安装目录复测 `--version`、TGS 与 WebM 脚本，检查 DLL 导入、许可证、示例配置和压缩包清单。完整包需要包含 `licenses/rlottie/src/vector/vinterpolator.cpp` 及配套头文件。不要混入真实配置、测试凭据、依赖缓存或外部媒体程序。
+4. 手动打包和核对后再决定是否发布。保留原有阶段记录。重新分发旧功能版本也需要补齐对应的许可材料。

@@ -2,6 +2,12 @@
 
 TGSticker 提供跨平台命令行工具和可选的 Windows 原生界面。两者共用同一个 C17 核心库，支持网络诊断、贴纸列表、原件下载、静态 WebP 转透明 PNG 和可选的 WebM 和 TGS 转换。离线批处理请使用命令行。
 
+[Windows 图形界面](#windows-图形界面) · [命令行](#windows-快速使用) · [离线转换](#离线转换) · [配置与代理](#配置与代理) · [构建与测试](#从源码构建) · [许可证](#许可证)
+
+TGSticker 是独立开源项目，与 Telegram 官方无隶属关系。Windows 11 x64 已实测。Linux 和 macOS 的 CLI 构建说明尚待实机验证。
+
+**隐私与内容使用**　下载通过 Telegram Bot API 获取贴纸。请使用自己的 Bot Token，只处理有权下载、转换和分享的内容。不要把凭据放入命令行参数、配置、截图或问题报告。使用代理前请确认其来源可信。离线 `convert` 不需要账号或网络。
+
 ## Windows 图形界面
 
 解压含 GUI 的便携包，双击 `tgsticker-gui.exe`。界面使用 Win32 Unicode 和系统控件，建议 Windows 10 1607 及以上版本。
@@ -146,7 +152,7 @@ CLI 使用 `--concurrency 4`，JSON 使用 `network.concurrency`，GUI 在「网
 
 ## 从源码构建
 
-需要 C17 编译器、CMake 3.20+、libcurl 7.62+（含 HTTPS 和代理支持）、cJSON、libwebp、libpng 1.6 和 zlib。默认不查找 GUI、动画组件或测试服务。以下命令使用 Ninja，CTest 随 CMake 提供。
+从源码仓库根目录执行下列命令。干净克隆不含第三方库、构建缓存或发行包。需要 C17 编译器、CMake 3.20+、libcurl 7.62+（含 HTTPS 和代理支持）、cJSON、libwebp、libpng 1.6 和 zlib。默认不查找 GUI、动画组件或测试服务。以下命令使用 Ninja，CTest 随 CMake 提供。
 
 ### Windows x64
 
@@ -159,10 +165,10 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build-release
-cmake --install build-release --prefix dist/TGSticker --strip
+cmake --install build-release --prefix dist/cli --strip
 ```
 
-使用上述 Windows 配置时，便携目录中的 licenses 包含五个依赖的声明和 WebP 专利说明。程序使用 Windows 系统库和 UCRT，无需随包附带其他 DLL。不要混用不同编译器产生的静态库。
+Windows 参考构建的安装目录包含项目许可证、第三方声明、五个依赖的许可资料及 MinGW 运行库声明。程序使用 Windows 系统库和 UCRT，无需随包附带其他 DLL。不要混用不同编译器产生的静态库。
 
 ### Windows 可选 GUI
 
@@ -174,24 +180,26 @@ cmake --build build-gui
 ctest --test-dir build-gui --output-on-failure
 cmake -S . -B build-gui-release -G Ninja -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build build-gui-release
-cmake --install build-gui-release --prefix dist/TGSticker --strip
+cmake --install build-gui-release --prefix dist/gui --strip
 ```
 
 手工验收时可先在空 Token 下测试代理，再用自己的测试包尝试只勾选第 1、3 张、保存到含空格的中文目录、调整窗口大小和跨屏移动。若要完全离线，请使用下方的模拟服务测试。
 
 ### 启用 WebM 和 TGS 转换
 
+Windows 先按上文运行基础依赖脚本。旧版 rlottie 缓存需要重新运行下方第一条命令，以补齐 AUTHORS 和 MPL 对应源码。安装到新的空目录，避免不同配置的程序和许可文件混在一起。
+
 ```powershell
 cmake -P cmake/rlottie.cmake
 cmake -S . -B build-tgs -G Ninja -DCMAKE_BUILD_TYPE=Release -DTG_BUILD_GUI=ON -DTG_ENABLE_ANIMATION=ON -DTG_ENABLE_TGS=ON
 cmake --build build-tgs
 ctest --test-dir build-tgs --output-on-failure
-cmake --install build-tgs --prefix dist/TGSticker-0.6.2-dev-win64 --strip
+cmake --install build-tgs --prefix dist/full/TGSticker-0.6.2-dev-win64 --strip
 ```
 
 只需 WebM 时跳过第一条命令并设置 `-DTG_ENABLE_TGS=OFF`。启用 TGS 时需要开启动画并准备同一工具链的 C++ 编译器。依赖脚本从 [Samsung/rlottie](https://github.com/Samsung/rlottie) 获取固定提交，校验 SHA-256，关闭模块、线程和缓存，移除图片加载代码。静态库安装在 `build-deps/rlottie-prefix/`，只链接到独立渲染器。随包许可见 `licenses/rlottie/`。离线构建可将脚本指定的源码压缩包预先放在 `build-deps/` 下。
 
-GUI 开关独立。无桌面环境使用 `-DTG_BUILD_GUI=OFF`。构建无需 FFmpeg。可选的 `-DTG_TEST_MEDIA=ON` 添加真实媒体验收，需要 Python 3.9+、FFmpeg 和 FFprobe。与 GUI、TG_TEST_HTTPS 一起启用时 WebM 版有 63 项测试，同时启用 TGS 时有 66 项。
+GUI 开关独立。无桌面环境使用 `-DTG_BUILD_GUI=OFF`。构建无需 FFmpeg。可选的 `-DTG_TEST_MEDIA=ON` 添加真实媒体验收，需要 Python 3.9+、FFmpeg 和 FFprobe。使用下方回环测试时可同时开启媒体测试。
 
 ### Linux 和 macOS
 
@@ -206,7 +214,7 @@ ctest --test-dir build --output-on-failure
 
 ### 测试与学习
 
-默认 55 项离线测试不需要账号。启用 GUI 后增加隐藏窗口测试 gui.window。可选的 TG_TEST_HTTPS 会运行 local.https，启用 GUI 时还会运行 gui.https。测试服务需要开发机上的 Python 3.9+ 和支持 -addext 的 OpenSSL 命令行。它只使用本机回环地址、临时证书和虚构凭据。生产程序不接受测试端点或测试 CA。若 OpenSSL 不在 PATH，请附加 `-DTG_OPENSSL=完整可执行文件路径`。
+默认 CLI 离线测试不需要账号。启用 GUI 后增加隐藏窗口测试 gui.window。可选的 TG_TEST_HTTPS 会运行 local.https，启用 GUI 时还会运行 gui.https。测试服务需要开发机上的 Python 3.9+ 和支持 -addext 的 OpenSSL 命令行。它只使用本机回环地址、临时证书和虚构凭据。生产程序不接受测试端点或测试 CA。若 OpenSSL 不在 PATH，请附加 `-DTG_OPENSSL=完整可执行文件路径`。
 
 ```powershell
 cmake -S . -B build -DTG_TEST_HTTPS=ON
@@ -214,4 +222,12 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-验证环境为 Windows 11 x64、MinGW-w64 GCC 16.2.0、CMake 4.4.4、Ninja 1.13.2。GUI 版可在上述 build-gui 和 build-gui-release 目录分别启用 `-DTG_TEST_HTTPS=ON` 运行全部 58 项测试。Release 测试构建额外启用 GCC 的 `-Werror -fanalyzer`。未使用真实账号联调，未实测其他系统、编译器或物理多显示器。源码仓库还包含 [学习指南](docs/LEARNING.md) 和 [开发任务书](TGSticker-Codex.md)。
+验证环境为 Windows 11 x64、MinGW-w64 GCC 16.2.0、CMake 4.4.4、Ninja 1.13.2。GUI 版可在上述 build-gui 和 build-gui-release 目录分别启用 `-DTG_TEST_HTTPS=ON` 运行完整回环测试。Release 测试构建额外启用 GCC 的 `-Werror -fanalyzer`。未使用真实账号联调，未实测其他系统、编译器或物理多显示器。
+
+源码仓库提供 [学习指南](docs/LEARNING.md)、[开发历史与手工验收](docs/HANDOFF.md)、[原始任务书](TGSticker-Codex.md) 和 [测试素材记录](tests/ASSETS.md)。便携包仅附使用说明和发行所需的许可资料。
+
+## 许可证
+
+TGSticker 自有代码、文档及自制测试样本按 [MIT License](LICENSE) 分发。Copyright (c) 2026 TGSticker contributors。
+
+第三方组件按各自条款授权，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。重发便携包时请保留 `LICENSE`、`THIRD_PARTY_NOTICES.md` 及完整的 `licenses/` 目录。含 TGS 渲染器的包在 `licenses/rlottie/src/vector/` 提供 MPL-2.0 插值实现的对应源码。FFmpeg 由用户单独安装。项目授权不涵盖通过 Telegram 下载的贴纸。

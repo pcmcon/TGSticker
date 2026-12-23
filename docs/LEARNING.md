@@ -1,6 +1,6 @@
 # 跟着一条下载命令学习 C
 
-第三阶段可以跟踪到原件落盘和透明 PNG 编码。example 是占位名，真实下载需要自己的 Bot Token 和有效包名。只读源码或运行本地测试时无需账号。
+先按 [README](../README.md) 构建 CLI，再沿下载命令跟踪到原件落盘和透明 PNG 编码。离线练习可使用[自制测试样本](../tests/ASSETS.md)。example 是占位名，真实下载需要自己的 Bot Token 和有效包名。只读源码或运行本地测试时无需账号。
 
 ```powershell
 .\build\tgsticker.exe download https://t.me/addstickers/example --select "1,3-5"

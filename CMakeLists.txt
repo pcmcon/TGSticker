@@ -64,7 +64,16 @@ if(TG_ENABLE_TGS)
     target_link_libraries(sticker_core PRIVATE ZLIB::ZLIB)
     add_dependencies(sticker_core tg-render)
     install(TARGETS tg-render RUNTIME DESTINATION .)
-    install(DIRECTORY "${TG_RLOTTIE_ROOT}/licenses/rlottie" DESTINATION licenses)
+    # 明确列出发行材料，防止旧缓存缺少 MPL 对应源码时仍生成看似完整的包。
+    set(rlottie_notices "${TG_RLOTTIE_ROOT}/licenses/rlottie")
+    foreach(notice AUTHORS COPYING COPYING.MIT COPYING.FTL COPYING.MPL COPYING.PIX
+                   COPYING.RPD COPYING.SKIA COPYING.STB)
+        install(FILES "${rlottie_notices}/${notice}" DESTINATION licenses/rlottie)
+    endforeach()
+    install(FILES "${rlottie_notices}/src/vector/vinterpolator.cpp"
+                  "${rlottie_notices}/src/vector/vinterpolator.h"
+            DESTINATION licenses/rlottie/src/vector)
+    install(FILES licenses/miniz.txt licenses/zip-unlicense.txt DESTINATION licenses/rlottie)
 endif()
 target_include_directories(sticker_core PUBLIC include)
 target_include_directories(sticker_core PRIVATE "${CJSON_INCLUDE_DIR}" "${WEBP_INCLUDE_DIR}")
@@ -93,9 +102,15 @@ if(TG_BUILD_GUI)
 endif()
 
 install(TARGETS tgsticker RUNTIME DESTINATION .)
-install(FILES config.example.json README.md DESTINATION .)
-if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/build-deps/prefix/licenses")
-    install(DIRECTORY build-deps/prefix/licenses DESTINATION .)
+install(FILES config.example.json README.md LICENSE THIRD_PARTY_NOTICES.md DESTINATION .)
+if(WIN32 AND EXISTS "${PROJECT_SOURCE_DIR}/build-deps/prefix")
+    foreach(notice curl cJSON libpng zlib libwebp libwebp-patents)
+        install(FILES "build-deps/prefix/licenses/${notice}.txt" DESTINATION licenses)
+    endforeach()
+endif()
+if(MINGW)
+    install(FILES licenses/mingw-w64-runtime.txt licenses/winpthreads.txt
+                  licenses/gcc-exception.txt licenses/gpl-3.0.txt DESTINATION licenses)
 endif()
 
 if(BUILD_TESTING)
